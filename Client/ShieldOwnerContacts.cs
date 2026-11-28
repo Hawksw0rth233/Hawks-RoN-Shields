@@ -20,10 +20,6 @@ namespace Hawks.RonShields
                 eft;
         }
 
-        string backpack;
-        bool sampled;
-        float traceUntil;
-        float nextTrace;
         readonly List<Collider> found = new List<Collider>();
         readonly HashSet<Collider> active = new HashSet<Collider>();
         readonly Dictionary<Collider, Dictionary<Collider, Prior>> ignored =
@@ -49,26 +45,6 @@ namespace Hawks.RonShields
                 ),
                 postfix: new HarmonyMethod(typeof(ShieldOwnerContacts), nameof(AfterSlotParented))
             );
-            harmony.Patch(
-                AccessTools.DeclaredMethod(
-                    typeof(PlayerBody.SlotView),
-                    "ChangePositionAfterBackpackChanged"
-                ),
-                postfix: new HarmonyMethod(typeof(ShieldOwnerContacts), nameof(AfterBackpackChange))
-            );
-            Debug.Log("[RoN Shields] slot reparent contact patch v3 ready");
-        }
-
-        static void AfterBackpackChange(PlayerBody.SlotView __instance)
-        {
-            var item = __instance.ContainedItem?.Value;
-            if (item == null || !ShieldItemPreview.IsShield(item))
-                return;
-            var model = __instance.Model;
-            var display = model ? model.GetComponentInChildren<ShieldDisplay>(true) : null;
-            Debug.Log(
-                $"[RoN Shields] backpack slot callback shield={item.Id} model={model?.name} display={!!display}"
-            );
         }
 
         static void AfterSlotParented(PlayerBody __0, GameObject __1)
@@ -85,10 +61,6 @@ namespace Hawks.RonShields
         {
             if (isActiveAndEnabled)
                 Refresh();
-            if (!owner || !owner.IsYourPlayer)
-                return;
-            nextTrace = Time.unscaledTime;
-            traceUntil = nextTrace + 12f;
         }
 
         internal static Player WearerOf(Collider col)
@@ -231,56 +203,6 @@ namespace Hawks.RonShields
             {
                 Restore(body, ignored[body]);
                 ignored.Remove(body);
-            }
-            if (owner.IsYourPlayer)
-            {
-                var equipped = owner
-                    .Inventory?.Equipment?.GetSlot(EFT.InventoryLogic.EquipmentSlot.Backpack)
-                    ?.ContainedItem?.Id.ToString();
-                if (sampled && backpack != null && equipped == null)
-                {
-                    nextTrace = Time.unscaledTime;
-                    traceUntil = nextTrace + 12f;
-                    Debug.Log(
-                        "[RoN Shields] backpack dropped; tracking wearer capsule contacts for 12s"
-                    );
-                }
-                sampled = true;
-                backpack = equipped;
-                if (capsule && Time.unscaledTime < traceUntil && Time.unscaledTime >= nextTrace)
-                {
-                    nextTrace = Time.unscaledTime + 1.5f;
-                    var b = capsule.bounds;
-                    foreach (
-                        var c in Physics.OverlapBox(
-                            b.center,
-                            b.extents,
-                            Quaternion.identity,
-                            ~0,
-                            QueryTriggerInteraction.Ignore
-                        )
-                    )
-                    {
-                        if (
-                            !c
-                            || c == capsule
-                            || !Physics.ComputePenetration(
-                                capsule,
-                                capsule.transform.position,
-                                capsule.transform.rotation,
-                                c,
-                                c.transform.position,
-                                c.transform.rotation,
-                                out var dir,
-                                out var depth
-                            )
-                        )
-                            continue;
-                        Debug.Log(
-                            $"[RoN Shields] capsule overlap {c.name} root={c.transform.root.name} layer={c.gameObject.layer} shield={registered.Contains(c)} unityIgnore={Physics.GetIgnoreCollision(c, capsule)} eftIgnore={PhysicsExtensions.GetIgnoreCollision(c, capsule)} depth={depth:F3} direction={dir}"
-                        );
-                    }
-                }
             }
         }
 

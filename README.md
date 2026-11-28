@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 Â· Version 0.5.0
+SPT 4.1.6 Â· Version 0.6.1
 
 ## Build
 
@@ -12,11 +12,15 @@ dotnet build Client -c Release
 dotnet build Server -c Release
 ```
 
-Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside Unity before running the editor build methods ShieldBuild.Run and ClearViewportBuild.Run. The baked hand and shield motion is embedded from Client/ShieldMotion.bin. The optional Python preparation scripts use RON_EXPORT for extracted input files.
+Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside Unity before running the editor build methods ShieldBuild.Run, ClearViewportBuild.Run and VantBuild.Run. The baked hand and shield motion is embedded from the three motion files in Client. The optional Python preparation scripts use RON_EXPORT for extracted input files.
 
 ## Install
 
-Copy Hawks.RonShields.Client.dll and the two hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+
+## 0.6.1
+
+Both Vant LM variants occupy 3¡Á4 inventory cells. Updated baked shield poses are shared across first-person, third-person, AI and character previews.
 
 ## 0.6.0 beta
 

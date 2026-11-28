@@ -83,7 +83,7 @@ namespace Hawks.RonShields
             );
         }
 
-        internal bool RenderAi(Player player, LimbIK[] limbs, bool lowering)
+        internal bool RenderAi(Player player, LimbIK[] limbs, bool lowering, bool shieldOnly)
         {
             if (
                 !visual
@@ -108,7 +108,7 @@ namespace Hawks.RonShields
                 facing,
                 scale,
                 animated,
-                null,
+                shieldOnly,
                 player.PlayerBones.Weapon_Root_Anim,
                 sprint && Shields.IsVant(held)
             );
@@ -124,6 +124,7 @@ namespace Hawks.RonShields
         Transform neck;
         Quaternion beforeLook,
             afterLook;
+        ShieldCarry.GripPlacement gripPlacement;
         ShieldCarry.ArmTranslation rightShoulder,
             leftShoulder;
         bool gripBound;
@@ -322,21 +323,22 @@ namespace Hawks.RonShields
                     aim = Mathf.SmoothStep(0, 1, Mathf.Min(age, 3f - age) / .8f);
             }
             var p = v.animated;
-            ShieldMotion.Sample(
-                age < 1.5f ? 80 : 121,
-                age < 1.5f ? 100 : 141,
-                age < 1.5f ? aim : 1 - aim,
+            v.playback.Evaluate(
                 p,
+                false,
+                1f,
+                aim > 0f && age < 1.5f,
+                aim,
+                0f,
                 ShieldMotion.For(v.held)
             );
-            string phase = null;
             v.RenderPose(
                 __instance.Limbs,
                 center,
                 facing,
                 scale,
                 p,
-                phase,
+                false,
                 __instance.PBones.Weapon_Root_Anim
             );
         }
@@ -347,13 +349,13 @@ namespace Hawks.RonShields
             Quaternion facing,
             float scale,
             ShieldPose p,
-            string phase,
+            bool shieldOnly,
             Transform weaponSpace,
             bool lockSprintArms = false
         )
         {
             var v = this;
-            var offset = facing * (Shields.ArmsAndShieldCm * .01f * scale);
+            var offset = facing * (p.GroupPlacement * scale);
             var weaponBasis = sprintWeaponBasis.Resolve(
                 facing,
                 weaponSpace ? weaponSpace.rotation : facing,
@@ -366,13 +368,11 @@ namespace Hawks.RonShields
                 Quaternion.identity,
                 scale,
                 weaponBasis,
-                v.gun
+                v.gun,
+                held
             );
-            v.visual.transform.SetPositionAndRotation(
-                frame.ShieldPosition + facing * (Shields.ShieldOnlyCm * .01f * scale),
-                frame.Rotation
-            );
-            if (limbs == null || limbs.Length < 2 || !limbs[0] || !limbs[1])
+            v.visual.transform.SetPositionAndRotation(frame.ShieldPosition, frame.Rotation);
+            if (shieldOnly || limbs == null || limbs.Length < 2 || !limbs[0] || !limbs[1])
                 return;
             var l = limbs[0].solver;
             var r = limbs[1].solver;
@@ -430,6 +430,7 @@ namespace Hawks.RonShields
                 ref v.fingerRoot,
                 v.fingers
             );
+            gripPlacement.Apply(limbs[0], p, weaponSpace ? weaponSpace.rotation : facing, scale);
             SolveArm(
                 limbs[1],
                 frame.Right,
@@ -506,6 +507,7 @@ namespace Hawks.RonShields
 
         internal void RestoreGun()
         {
+            gripPlacement.Restore();
             rightShoulder.Restore();
             leftShoulder.Restore();
             if (lookApplied && neck && Quaternion.Angle(neck.localRotation, afterLook) < .01f)

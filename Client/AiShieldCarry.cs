@@ -11,6 +11,7 @@ namespace Hawks.RonShields
         Item shield;
         GameObject visual;
         float nextCheck;
+        Weapon lastPreferred;
         ShieldPreview rendererPose;
         bool lowering;
 
@@ -29,12 +30,12 @@ namespace Hawks.RonShields
             bool ready =
                 owner.HandsController is Player.EmptyHandsController
                 || (sidearm != null && held == sidearm);
-            if (!ready)
+            if (!ready && !lowering)
             {
                 visual.SetActive(false);
                 return;
             }
-            if (rendererPose.RenderAi(owner, limbs, lowering))
+            if (rendererPose.RenderAi(owner, limbs, lowering, !ready))
                 visual.SetActive(true);
         }
 
@@ -60,17 +61,127 @@ namespace Hawks.RonShields
             return Shields.Model(second) ? second : null;
         }
 
-        static Weapon Usable(Item item) =>
-            item is Weapon gun
-            && !Shields.Model(gun)
-            && (gun.ChamberAmmoCount > 0 || gun.GetCurrentMagazineCount() > 0)
+        readonly System.Collections.Generic.List<Magazine> magazines =
+            new System.Collections.Generic.List<Magazine>();
+        readonly System.Collections.Generic.List<Ammo> cartridges =
+            new System.Collections.Generic.List<Ammo>();
+        float nextReloadAttempt;
+
+        Magazine FindSpare(Weapon weapon)
+        {
+            var slot = weapon.GetMagazineSlot();
+            if (slot == null)
+                return null;
+            magazines.Clear();
+            var inventory = owner.InventoryController;
+            inventory.GetReachableItemsOfTypeNonAlloc(magazines, null);
+            Magazine best = null;
+            foreach (var candidate in magazines)
+            {
+                if (candidate == slot.ContainedItem || candidate.Count <= (best?.Count ?? 0))
+                    continue;
+                if (
+                    ItemManipulator
+                        .CheckMoveIgnoringTargetItem(candidate, slot, inventory)
+                        .Succeeded
+                )
+                    best = candidate;
+            }
+            return best;
+        }
+
+        bool CanSupply(Weapon weapon)
+        {
+            var mode = weapon.ReloadMode;
+            if (mode != Weapon.EReloadMode.OnlyBarrel && FindSpare(weapon) != null)
+                return true;
+            if (mode == Weapon.EReloadMode.ExternalMagazine)
+                return false;
+            var magazine = weapon.GetCurrentMagazine();
+            if (magazine == null && mode != Weapon.EReloadMode.OnlyBarrel)
+                return false;
+            cartridges.Clear();
+            owner.InventoryController.GetAcceptableItemsNonAlloc(
+                BotReload._availableEquipmentSlots,
+                cartridges,
+                ammo =>
+                    ammo.StackObjectsCount > 0
+                    && ammo.CheckAction(null).Succeeded
+                    && (
+                        magazine != null
+                            ? magazine.CheckCompatibility(ammo)
+                            : System.Array.Exists(weapon.Chambers, slot => slot.CanAccept(ammo))
+                    )
+            );
+            return cartridges.Count > 0;
+        }
+
+        static bool Loaded(Weapon gun) =>
+            gun.ChamberAmmoCount > 0 || gun.GetCurrentMagazineCount() > 0;
+
+        Weapon Usable(EquipmentSlot slot)
+        {
+            var gun = InSlot(owner, slot) as Weapon;
+            return gun != null && !Shields.Model(gun) && (Loaded(gun) || CanSupply(gun))
                 ? gun
                 : null;
+        }
 
-        internal static Weapon PreferredWeapon(Player player) =>
-            Usable(InSlot(player, EquipmentSlot.FirstPrimaryWeapon))
-            ?? Usable(InSlot(player, EquipmentSlot.SecondPrimaryWeapon))
-            ?? Usable(InSlot(player, EquipmentSlot.Holster));
+        static BotReload ReloadFor(BotWeaponManager manager, Weapon held)
+        {
+            if (manager == null || held == null || manager.CurrentWeapon != held)
+                return null;
+            if (manager._currentWeaponInfo?.weapon == held)
+                return manager._currentWeaponInfo.Reload;
+            foreach (var entry in manager.info.Values)
+                if (entry?.weapon == held)
+                    return entry.Reload;
+            return null;
+        }
+
+        internal static Weapon PreferredWeapon(Player player)
+        {
+            var carry = For(player);
+            var manager = player.AIData?.BotOwner?.WeaponManager;
+            var held = player.HandsController?.Item as Weapon;
+            if (held != null && !Shields.Model(held) && ReloadFor(manager, held)?.Reloading == true)
+                return held;
+            return carry.Usable(EquipmentSlot.FirstPrimaryWeapon)
+                ?? carry.Usable(EquipmentSlot.SecondPrimaryWeapon)
+                ?? carry.Usable(EquipmentSlot.Holster);
+        }
+
+        void ReloadEmptyWeapon(Weapon gun)
+        {
+            if (Loaded(gun) || Time.time < nextReloadAttempt)
+                return;
+            nextReloadAttempt = Time.time + 1f;
+            var bot = owner.AIData?.BotOwner;
+            var manager = bot?.WeaponManager;
+            var reload = ReloadFor(manager, gun);
+            if (
+                reload == null
+                || reload.Reloading
+                || !manager.IsWeaponReady
+                || bot.Medecine?.Using == true
+                || manager.Malfunctions.HaveMalfunction()
+                || !manager.ShootController.CanStartReload()
+            )
+                return;
+
+            if (gun.ReloadMode == Weapon.EReloadMode.ExternalMagazine)
+            {
+                var spare = FindSpare(gun);
+                if (spare == null)
+                    return;
+                // The native general reload decision may switch to the shield slot before checking the magazine.
+                // Use the same bot magazine exchange and completion callback after selecting a compatible spare.
+                reload.Reloading = true;
+                reload.ReloadMagazine(spare);
+            }
+            else
+                reload.TryReload();
+        }
 
         internal bool IsRaised(Item item) => visual && visual.activeSelf && shield == item;
 
@@ -102,11 +213,12 @@ namespace Hawks.RonShields
                 Lower();
                 return;
             }
-            var preferred = PreferredWeapon(owner);
+            var preferred = lastPreferred;
             var held = owner.HandsController?.Item;
             if (!Switching && Time.time >= nextCheck)
             {
                 nextCheck = Time.time + .35f;
+                preferred = lastPreferred = PreferredWeapon(owner);
                 if (preferred == null && !(owner.HandsController is Player.EmptyHandsController))
                     UseEmptyHands();
                 else if (preferred != null && held != preferred)
@@ -114,6 +226,8 @@ namespace Hawks.RonShields
                     Switching = true;
                     owner.TryProceed(preferred, _ => Switching = false, false);
                 }
+                else if (preferred != null)
+                    ReloadEmptyWeapon(preferred);
             }
             bool usingPrimary =
                 preferred != null && preferred != InSlot(owner, EquipmentSlot.Holster);
@@ -123,7 +237,7 @@ namespace Hawks.RonShields
                     : held == preferred;
             if (usingPrimary || !ready || owner.IsInPronePose)
             {
-                if (rendererPose && visual && Shields.IsVant(shield) && !rendererPose.Holstered)
+                if (rendererPose && visual && !rendererPose.Holstered)
                 {
                     lowering = true;
                     if (owner.HandsController?.Item != InSlot(owner, EquipmentSlot.Holster))

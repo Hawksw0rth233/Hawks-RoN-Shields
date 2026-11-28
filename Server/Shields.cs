@@ -155,7 +155,7 @@ public sealed class Shields(
         props.Chambers = [];
         props.Cartridges = [];
         props.Width = 3;
-        props.Height = 5;
+        props.Height = id is "692340510000000000000003" or "692340510000000000000004" ? 4 : 5;
         props.SizeReduceRight = 0;
         props.Durability = props.MaxDurability = null;
         RegisterPreset(id, en, viewport);

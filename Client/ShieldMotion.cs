@@ -12,19 +12,31 @@ namespace Hawks.RonShields
             Right,
             RightShoulder,
             RightElbow;
+        internal Vector3 GripArmPosition,
+            GripPalmPosition;
+        internal Quaternion GripPalmRotation = Quaternion.identity;
         internal float AimWeight,
             LeftWristYaw;
         internal Vector3 ShieldTrack,
             LeftArmTrack,
             RightArmTrack,
             WeaponTrack;
+        internal Vector3 GroupPlacement,
+            ShieldPlacement,
+            RightPlacement;
         internal Quaternion ShieldRotation,
             RightWristRotation;
         internal readonly Vector3[] Fingers = new Vector3[15];
 
         internal void Blend(ShieldPose a, ShieldPose b, float t)
         {
+            GripArmPosition = Vector3.Lerp(a.GripArmPosition, b.GripArmPosition, t);
+            GripPalmPosition = Vector3.Lerp(a.GripPalmPosition, b.GripPalmPosition, t);
+            GripPalmRotation = Quaternion.Slerp(a.GripPalmRotation, b.GripPalmRotation, t);
             AimWeight = Mathf.Lerp(a.AimWeight, b.AimWeight, t);
+            GroupPlacement = Vector3.Lerp(a.GroupPlacement, b.GroupPlacement, t);
+            ShieldPlacement = Vector3.Lerp(a.ShieldPlacement, b.ShieldPlacement, t);
+            RightPlacement = Vector3.Lerp(a.RightPlacement, b.RightPlacement, t);
             ShieldTrack = Vector3.Lerp(a.ShieldTrack, b.ShieldTrack, t);
             LeftArmTrack = Vector3.Lerp(a.LeftArmTrack, b.LeftArmTrack, t);
             RightArmTrack = Vector3.Lerp(a.RightArmTrack, b.RightArmTrack, t);
@@ -116,7 +128,8 @@ namespace Hawks.RonShields
             Quaternion fatigue,
             float scale,
             Quaternion weaponBasis,
-            bool armed
+            bool armed,
+            EFT.InventoryLogic.Item shield
         )
         {
             var turn =
@@ -125,17 +138,21 @@ namespace Hawks.RonShields
             var rightBasis = facing * basis;
             Center = shoulder + facing * (p.Shield * scale);
             Rotation = facing * fatigue * turn;
-            ShieldPosition = Center + facing * (p.ShieldTrack * scale);
-            LeftShoulderShift = weaponBasis * (p.LeftArmTrack * scale);
-            LeftWristTurn = Quaternion.AngleAxis(p.LeftWristYaw, weaponBasis * Vector3.up);
+            ShieldPosition = Center + facing * ((p.ShieldTrack + p.ShieldPlacement) * scale);
+            var supportBasis =
+                armed
+                && shield.TemplateId != "692340510000000000000003"
+                && shield.TemplateId != "692340510000000000000004"
+                    ? facing
+                    : weaponBasis;
+            LeftShoulderShift = supportBasis * (p.LeftArmTrack * scale);
+            LeftWristTurn = Quaternion.AngleAxis(p.LeftWristYaw, supportBasis * Vector3.up);
             var rightArmShift = weaponBasis * (p.RightArmTrack * scale);
             // With a sidearm, its marker and the hand share the weapon position track.
             var rightHandShift = armed ? weaponBasis * (p.WeaponTrack * scale) : rightArmShift;
             LeftBasis = facing * fatigue * basis;
             Left = Center + LeftBasis * ((p.Left - p.Shield) * scale) + LeftShoulderShift;
-            var rest = Shields.RightRestCm;
-            var aim = new Vector3(5f, -1.5f, 0f) + (Shields.RightAimCm);
-            var rightShift = facing * (Vector3.Lerp(rest, aim, p.AimWeight) * (.01f * scale));
+            var rightShift = facing * (p.RightPlacement * scale);
             Right =
                 Center + rightBasis * ((p.Right - p.Shield) * scale) + rightShift + rightHandShift;
             Upper = Center + rightBasis * ((p.RightShoulder - p.Shield) * scale) + rightArmShift;
@@ -255,9 +272,9 @@ namespace Hawks.RonShields
                 * Quaternion.Inverse(Frames[100].RightWristRotation);
         }
 
-        internal static readonly ShieldPose[] Frames = Read("RoN.ShieldMotion", false);
-        static readonly ShieldPose[] VantVmFrames = Read("RoN.VantVmMotion", true);
-        static readonly ShieldPose[] VantLmFrames = Read("RoN.VantLmMotion", true);
+        internal static readonly ShieldPose[] Frames = Read("RoN.ShieldMotion", false, true);
+        static readonly ShieldPose[] VantVmFrames = Read("RoN.VantVmMotion", true, true);
+        static readonly ShieldPose[] VantLmFrames = Read("RoN.VantLmMotion", true, true);
 
         internal static ShieldPose[] For(Item shield)
         {
@@ -272,12 +289,15 @@ namespace Hawks.RonShields
         static Quaternion Q(BinaryReader b) =>
             new Quaternion(b.ReadSingle(), b.ReadSingle(), b.ReadSingle(), b.ReadSingle());
 
-        static ShieldPose[] Read(string resource, bool hasTracks)
+        static ShieldPose[] Read(string resource, bool hasTracks, bool hasGrip = false)
         {
             using (var stream = typeof(ShieldMotion).Assembly.GetManifestResourceStream(resource))
             using (var b = new BinaryReader(stream))
             {
-                if (stream.Length != 179 * (hasTracks ? 81 : 68) * sizeof(float))
+                if (
+                    stream.Length
+                    != 179 * ((hasTracks ? 90 : 77) + (hasGrip ? 10 : 0)) * sizeof(float)
+                )
                     throw new InvalidDataException("Invalid shield motion track");
                 var frames = new ShieldPose[179];
                 for (int i = 0; i < frames.Length; i++)
@@ -302,7 +322,15 @@ namespace Hawks.RonShields
                         p.WeaponTrack = V(b);
                         p.LeftWristYaw = b.ReadSingle();
                     }
-                    // Author a lateral target on the raise / hold / lower tracks before pose blending and IK.
+                    p.GroupPlacement = V(b);
+                    p.ShieldPlacement = V(b);
+                    p.RightPlacement = V(b);
+                    if (hasGrip)
+                    {
+                        p.GripArmPosition = V(b);
+                        p.GripPalmPosition = V(b);
+                        p.GripPalmRotation = Q(b);
+                    }
                     int frame = i + 1;
                     float extension = Mathf.Min(
                         Mathf.InverseLerp(80, 100, frame),
