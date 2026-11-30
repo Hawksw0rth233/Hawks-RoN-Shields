@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 
 namespace Hawks.RonShields
 {
-    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.1")]
+    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.4")]
     public sealed class Shields : BaseUnityPlugin
     {
         internal static GameObject Patrol,
@@ -88,6 +88,10 @@ namespace Hawks.RonShields
 
         void Start()
         {
+            var plugins = BepInEx.Bootstrap.Chainloader.PluginInfos.Values
+                .OrderBy(plugin => plugin.Metadata.GUID)
+                .Select(plugin => plugin.Metadata.GUID + "@" + plugin.Metadata.Version);
+            Logger.LogInfo("ShieldPose plugins=" + string.Join(", ", plugins));
             var harmony = new Harmony(Info.Metadata.GUID);
             AssCompatibility.Install(harmony, Config, Logger);
             if (
@@ -103,8 +107,12 @@ namespace Hawks.RonShields
                 );
         }
 
+        internal static BepInEx.Logging.ManualLogSource AiLog { get; private set; }
+
         void Awake()
         {
+            AiLog = Logger;
+            Logger.LogInfo("ShieldPose diagnostics 0.6.4 (positions in metres)");
             ShieldSettings.Bind(Config);
             var bank = AssetBundle.LoadFromFile(
                 Path.Combine(Path.GetDirectoryName(Info.Location), "hawks.ron.shields.bundle")
@@ -843,9 +851,9 @@ namespace Hawks.RonShields
             var player = __0?.GetPlayer;
             if (!player || AiShieldCarry.FindShield(player) == null)
                 return;
-            var carry = AiShieldCarry.For(player);
+            AiShieldCarry.For(player);
             if (Model(__result))
-                __result = AiShieldCarry.PreferredWeapon(player);
+                __result = null;
         }
 
         static bool SelectAiWeapon(
@@ -1391,45 +1399,29 @@ namespace Hawks.RonShields
     internal sealed class HeldShieldTranslation : MonoBehaviour
     {
         Transform wrist;
-        Vector3 targetLocal,
-            shieldLocal,
-            initialError;
-        Quaternion basisLocal;
+        Vector3 wristToShieldLocal;
         int preparedFrame = -1;
-        bool calibrated;
+        internal bool TraceFrame;
 
-        internal void Prepare(Transform hand, Vector3 target, Quaternion facing)
+        internal void Prepare(Transform hand, Vector3 authoredWrist)
         {
-            if (!hand || hand != wrist || Time.frameCount - preparedFrame > 1)
-                calibrated = false;
             wrist = hand;
             preparedFrame = Time.frameCount;
-            if (!hand)
-                return;
-            var parent = transform.parent;
-            targetLocal = parent.InverseTransformPoint(target);
-            shieldLocal = transform.localPosition;
-            basisLocal = Quaternion.Inverse(parent.rotation) * facing;
+            if (hand)
+                wristToShieldLocal = transform.parent.InverseTransformVector(
+                    transform.position - authoredWrist);
         }
 
         void LateUpdate()
         {
             if (!wrist || preparedFrame != Time.frameCount)
-            {
-                calibrated = false;
                 return;
-            }
-            var parent = transform.parent;
-            var basis = parent.rotation * basisLocal;
-            var error =
-                Quaternion.Inverse(basis) * (wrist.position - parent.TransformPoint(targetLocal));
-            if (!calibrated)
-            {
-                initialError = error;
-                calibrated = true;
-            }
-            transform.position =
-                parent.TransformPoint(shieldLocal) + basis * (error - initialError);
+            // Use the animation's grip spacing with the solved wrist, in the player's
+            // coordinate system. Wrist rotation does not rotate the shield.
+            var offset = transform.parent.TransformVector(wristToShieldLocal);
+            transform.position = wrist.position + offset;
+            if (TraceFrame)
+                Shields.AiLog?.LogInfo($"ShieldPose frame={Time.frameCount} final={transform.position:F4} wrist={wrist.position:F4} authoredWristToShield={offset:F4}");
         }
     }
 
@@ -1776,6 +1768,7 @@ namespace Hawks.RonShields
         bool positioned;
         int lastSolved = -1;
         Vector3 lastShoulder;
+        Transform lastLeftWrist;
         float? carryHeight;
         bool wasSprinting,
             recoveringCarryHeight;
@@ -1811,6 +1804,12 @@ namespace Hawks.RonShields
         {
             if (fired != pistol)
                 return;
+            if (owner && owner.IsYourPlayer && prop && owner.HandsController is Player.FirearmController controller)
+            {
+                var muzzle = controller.CurrentFireport?.Original;
+                if (muzzle)
+                    Shields.AiLog?.LogInfo($"ShieldPose shot frame={Time.frameCount} shield={shield?.TemplateId} pistol={fired.TemplateId} muzzleInShield={prop.transform.InverseTransformPoint(muzzle.position):F4} directionInShield={prop.transform.InverseTransformDirection(controller.WeaponDirection):F4} shieldWorld={prop.transform.position:F4} aim={extension:F3}");
+            }
             if (NeedsManualCycle(fired))
                 manualSpent = true;
         }
@@ -1932,6 +1931,7 @@ namespace Hawks.RonShields
             ShieldProtection.Attach(prop, selected, player);
             draw = extension = holster = displayedExtension = 0;
             positioned = false;
+            lastLeftWrist = null;
             carryHeight = null;
             wasSprinting = recoveringCarryHeight = false;
             carryRecovery = 0;
@@ -2018,13 +2018,9 @@ namespace Hawks.RonShields
                 if (positioned && lastSolved != Time.frameCount)
                 {
                     Evaluate();
-                    prop.transform.SetPositionAndRotation(
-                        lastShoulder
-                            + lastFacing * (pose.Shield + pose.ShieldTrack + pose.ShieldPlacement),
-                        lastFacing
-                            * pose.ShieldRotation
-                            * Quaternion.Inverse(ShieldMotion.Frames[48].ShieldRotation)
-                    );
+                    var stowFrame = new ShieldPoseFrame(pose, lastShoulder, lastFacing,
+                        Quaternion.identity, 1f, gripBasis, HasSidearm, shield);
+                    PlaceAnimatedShield(stowFrame, lastFacing, lastLeftWrist);
                 }
                 if (holster >= 1)
                 {
@@ -2454,6 +2450,17 @@ namespace Hawks.RonShields
             return bones.Spine1 ? bones.Spine1.TransformPoint(SpineShoulderCenter) : animatedCenter;
         }
 
+        void PlaceAnimatedShield(ShieldPoseFrame frame, Quaternion facing, Transform wrist)
+        {
+            prop.transform.SetPositionAndRotation(frame.ShieldPosition, frame.Rotation);
+            if (!prop.activeSelf)
+                prop.SetActive(true);
+            UpdateShieldEditor(facing);
+            var authoredWrist = frame.Left + gripBasis * (pose.GripArmPosition + pose.GripPalmPosition);
+            handTranslation.Prepare(owner.FirstPersonPointOfView ? wrist : null, authoredWrist);
+        }
+
+        float nextPoseLog;
         internal void Solve(LimbIK left, LimbIK right, Transform marker)
         {
             if (!Active || !left.solver.bone1.transform || !right.solver.bone1.transform)
@@ -2597,14 +2604,28 @@ namespace Hawks.RonShields
             }
             poseFacing = frame.LeftBasis;
             leftWristTurn = frame.LeftWristTurn;
-            prop.transform.SetPositionAndRotation(frame.ShieldPosition, frame.Rotation);
-            if (!prop.activeSelf)
-                prop.SetActive(true);
-            UpdateShieldEditor(facing);
-            var followHand = owner.FirstPersonPointOfView && draw >= 1f && !stowing;
-            handTranslation.Prepare(followHand ? left.solver.bone3.transform : null, l, facing);
+            lastLeftWrist = left.solver.bone3.transform;
+            PlaceAnimatedShield(frame, facing, lastLeftWrist);
             if (pistol != null && owner.HandsController is Player.FirearmController gun)
                 PlaceRightHand(gun, marker, right, facing, ref r, 1f, armPose);
+            handTranslation.TraceFrame = owner.FirstPersonPointOfView && Time.unscaledTime >= nextPoseLog;
+            if (handTranslation.TraceFrame)
+            {
+                nextPoseLog = Time.unscaledTime + 0.2f;
+                var firearm = owner.HandsController as Player.FirearmController;
+                var port = firearm?.CurrentFireport?.Original;
+                var forward = eye ? eye.forward : facing * Vector3.forward;
+                var cameraDelta = eye ? prop.transform.position - eye.position : Vector3.zero;
+                Shields.AiLog?.LogInfo(
+                    $"ShieldPose frame={Time.frameCount} shield={shield.TemplateId} pistol={pistol?.TemplateId} " +
+                    $"draw={draw:F3} aim={extension:F3} stowing={stowing} sprint={owner.Physical.Sprinting} reload={magazinePose:F3} " +
+                    $"anchor={anchor:F4} shoulders={animatedCenter:F4} anchorShift={anchorShift:F4} facing={facing.eulerAngles:F3} " +
+                    $"group={groupOffset:F4} motion={pose.Shield:F4} track={pose.ShieldTrack:F4} placement={pose.ShieldPlacement:F4} " +
+                    $"base={frame.ShieldPosition:F4} afterEditor={prop.transform.position:F4} rotation={prop.transform.eulerAngles:F3} " +
+                    $"cameraDelta={cameraDelta:F4} cameraDepth={Vector3.Dot(cameraDelta, forward):F4} " +
+                    $"leftTarget={l:F4} rightTarget={r:F4} marker={marker?.position} muzzle={port?.position} " +
+                    $"direction={(port ? firearm.WeaponDirection : Vector3.zero):F4} follow={owner.FirstPersonPointOfView && lastLeftWrist}");
+            }
             left.solver.IKPositionWeight = right.solver.IKPositionWeight = 1;
             left.solver.SetIKPosition(l);
             right.solver.SetIKPosition(r);

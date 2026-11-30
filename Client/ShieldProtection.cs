@@ -375,6 +375,8 @@ namespace Hawks.RonShields
 
         internal void Hit(ShieldSurface surface, DamageInfo info, ShotId shot)
         {
+            if (holder && holder.IsYourPlayer && surface)
+                Shields.AiLog?.LogInfo($"ShieldPose impact frame={Time.frameCount} shield={shieldItem?.TemplateId} window={surface.Window} point={info.HitPoint:F4} normal={info.HitNormal:F4} surfaceLocal={surface.transform.InverseTransformPoint(info.HitPoint):F4}");
             if (!worn || !gameObject.activeInHierarchy)
                 return;
             bool window = surface.Window;

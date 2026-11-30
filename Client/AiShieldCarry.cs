@@ -49,6 +49,62 @@ namespace Hawks.RonShields
             return carry;
         }
 
+        float switchStarted, reloadStarted;
+        bool switchWarned, reloadWarned;
+        BotReload observedReload;
+        Weapon observedGun;
+
+        void Trace(string message)
+        {
+            if (!owner) return;
+            var held = owner.HandsController?.Item;
+            var manager = owner.AIData?.BotOwner?.WeaponManager;
+            Shields.AiLog?.LogInfo($"[ShieldAI] {owner.Profile?.Nickname} {message} held={held?.TemplateId} manager={manager?.CurrentWeapon?.TemplateId} primary1={InSlot(owner, EquipmentSlot.FirstPrimaryWeapon)?.TemplateId} primary2={InSlot(owner, EquipmentSlot.SecondPrimaryWeapon)?.TemplateId} holster={InSlot(owner, EquipmentSlot.Holster)?.TemplateId}");
+        }
+
+        void BeginSwitch(Item target)
+        {
+            Switching = true;
+            switchStarted = Time.time;
+            switchWarned = false;
+            Trace($"switch start target={target?.TemplateId ?? "empty"}");
+        }
+
+        void FinishSwitch(bool success)
+        {
+            Switching = false;
+            Trace($"switch end success={success} elapsed={Time.time - switchStarted:F1}s");
+        }
+
+        void ObserveReload(BotReload reload, Weapon gun)
+        {
+            if (observedReload == reload) return;
+            if (observedReload != null)
+                Trace($"reload end observed weapon={observedGun?.TemplateId} elapsed={Time.time - reloadStarted:F1}s");
+            observedReload = reload;
+            observedGun = gun;
+            reloadStarted = Time.time;
+            reloadWarned = false;
+            if (reload != null) Trace($"reload start weapon={gun?.TemplateId}");
+        }
+
+        void ObserveOperations()
+        {
+            var gun = owner.HandsController?.Item as Weapon;
+            var reload = ReloadFor(owner.AIData?.BotOwner?.WeaponManager, gun);
+            ObserveReload(reload?.Reloading == true ? reload : null, gun);
+            if (Switching && !switchWarned && Time.time - switchStarted >= 8f)
+            {
+                switchWarned = true;
+                Trace("switch pending 8s");
+            }
+            if (observedReload != null && !reloadWarned && Time.time - reloadStarted >= 8f)
+            {
+                reloadWarned = true;
+                Trace("reload pending 8s");
+            }
+        }
+
         static Item InSlot(Player player, EquipmentSlot slot) =>
             player.Inventory?.Equipment?.GetSlot(slot)?.ContainedItem;
 
@@ -177,6 +233,7 @@ namespace Hawks.RonShields
                 // The native general reload decision may switch to the shield slot before checking the magazine.
                 // Use the same bot magazine exchange and completion callback after selecting a compatible spare.
                 reload.Reloading = true;
+                ObserveReload(reload, gun);
                 reload.ReloadMagazine(spare);
             }
             else
@@ -192,10 +249,10 @@ namespace Hawks.RonShields
                 callback?.Invoke(new Result<IHandsController>(empty));
                 return;
             }
-            Switching = true;
+            BeginSwitch(null);
             owner.SetEmptyHands(result =>
             {
-                Switching = false;
+                FinishSwitch(result.Succeed);
                 Player.Call(result, callback);
             });
         }
@@ -215,19 +272,23 @@ namespace Hawks.RonShields
             }
             var preferred = lastPreferred;
             var held = owner.HandsController?.Item;
-            if (!Switching && Time.time >= nextCheck)
+            if (Time.time >= nextCheck)
             {
                 nextCheck = Time.time + .35f;
-                preferred = lastPreferred = PreferredWeapon(owner);
-                if (preferred == null && !(owner.HandsController is Player.EmptyHandsController))
-                    UseEmptyHands();
-                else if (preferred != null && held != preferred)
+                ObserveOperations();
+                if (!Switching)
                 {
-                    Switching = true;
-                    owner.TryProceed(preferred, _ => Switching = false, false);
+                    preferred = lastPreferred = PreferredWeapon(owner);
+                    if (preferred == null && !(owner.HandsController is Player.EmptyHandsController))
+                        UseEmptyHands();
+                    else if (preferred != null && held != preferred)
+                    {
+                        BeginSwitch(preferred);
+                        owner.TryProceed(preferred, result => FinishSwitch(result.Succeed), false);
+                    }
+                    else if (preferred != null)
+                        ReloadEmptyWeapon(preferred);
                 }
-                else if (preferred != null)
-                    ReloadEmptyWeapon(preferred);
             }
             bool usingPrimary =
                 preferred != null && preferred != InSlot(owner, EquipmentSlot.Holster);

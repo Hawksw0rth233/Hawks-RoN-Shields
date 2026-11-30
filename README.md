@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 · Version 0.6.1
+SPT 4.1.6 · Version 0.6.4
 
 ## Build
 
@@ -17,6 +17,10 @@ Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside 
 ## Install
 
 Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+
+## 0.6.4
+
+First-person shields follow the solved left wrist throughout draw, carry, and stow using the grip spacing from each animation. Includes diagnostics for shield positioning and AI weapon switching and reloading.
 
 ## 0.6.1
 
