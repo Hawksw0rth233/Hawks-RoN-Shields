@@ -21,6 +21,8 @@ Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepIn
 
 ## 0.6.5
 
+The refreshed 0.6.5 package removes development traces for shield poses, shots, impacts, AI operations and the startup plugin inventory.
+
 Optional Fika support is included in the client folder. Package the Fika build output Hawks.Shields.Fika.dll beside the client as Hawks.Shields.Fika.module. Ordinary SPT installations do not need Fika. For co-op, use the same shield package on all peers and remove the old standalone shield addon. The bridge targets Fika.Core 2.4.6.
 
 Shield changes are sent on equipment and carry events. Joining players request the current shield states. The bridge also routes shield hits and durability changes. This release has been compiled against Fika; multiplayer interoperability has not been independently confirmed.

@@ -104,10 +104,6 @@ namespace Hawks.RonShields
                     Logger.LogError($"Could not load optional Fika shield support: {error}");
                 }
             }
-            var plugins = BepInEx.Bootstrap.Chainloader.PluginInfos.Values
-                .OrderBy(plugin => plugin.Metadata.GUID)
-                .Select(plugin => plugin.Metadata.GUID + "@" + plugin.Metadata.Version);
-            Logger.LogInfo("ShieldPose plugins=" + string.Join(", ", plugins));
             var harmony = new Harmony(Info.Metadata.GUID);
             AssCompatibility.Install(harmony, Config, Logger);
             if (
@@ -123,12 +119,8 @@ namespace Hawks.RonShields
                 );
         }
 
-        internal static BepInEx.Logging.ManualLogSource AiLog { get; private set; }
-
         void Awake()
         {
-            AiLog = Logger;
-            Logger.LogInfo("ShieldPose diagnostics 0.6.5 (positions in metres)");
             ShieldSettings.Bind(Config);
             var bank = AssetBundle.LoadFromFile(
                 Path.Combine(Path.GetDirectoryName(Info.Location), "hawks.ron.shields.bundle")
@@ -1445,7 +1437,6 @@ namespace Hawks.RonShields
         Transform wrist;
         Vector3 wristToShieldLocal;
         int preparedFrame = -1;
-        internal bool TraceFrame;
 
         internal void Prepare(Transform hand, Vector3 authoredWrist)
         {
@@ -1464,8 +1455,6 @@ namespace Hawks.RonShields
             // coordinate system. Wrist rotation does not rotate the shield.
             var offset = transform.parent.TransformVector(wristToShieldLocal);
             transform.position = wrist.position + offset;
-            if (TraceFrame)
-                Shields.AiLog?.LogInfo($"ShieldPose frame={Time.frameCount} final={transform.position:F4} wrist={wrist.position:F4} authoredWristToShield={offset:F4}");
         }
     }
 
@@ -1856,12 +1845,6 @@ namespace Hawks.RonShields
         {
             if (fired != pistol)
                 return;
-            if (owner && owner.IsYourPlayer && prop && owner.HandsController is Player.FirearmController controller)
-            {
-                var muzzle = controller.CurrentFireport?.Original;
-                if (muzzle)
-                    Shields.AiLog?.LogInfo($"ShieldPose shot frame={Time.frameCount} shield={shield?.TemplateId} pistol={fired.TemplateId} muzzleInShield={prop.transform.InverseTransformPoint(muzzle.position):F4} directionInShield={prop.transform.InverseTransformDirection(controller.WeaponDirection):F4} shieldWorld={prop.transform.position:F4} aim={extension:F3}");
-            }
             if (NeedsManualCycle(fired))
                 manualSpent = true;
         }
@@ -2514,7 +2497,6 @@ namespace Hawks.RonShields
             handTranslation.Prepare(owner.FirstPersonPointOfView ? wrist : null, authoredWrist);
         }
 
-        float nextPoseLog;
         internal void Solve(LimbIK left, LimbIK right, Transform marker)
         {
             if (!Active || !left.solver.bone1.transform || !right.solver.bone1.transform)
@@ -2662,24 +2644,6 @@ namespace Hawks.RonShields
             PlaceAnimatedShield(frame, facing, lastLeftWrist);
             if (pistol != null && owner.HandsController is Player.FirearmController gun)
                 PlaceRightHand(gun, marker, right, facing, ref r, 1f, armPose);
-            handTranslation.TraceFrame = owner.FirstPersonPointOfView && Time.unscaledTime >= nextPoseLog;
-            if (handTranslation.TraceFrame)
-            {
-                nextPoseLog = Time.unscaledTime + 0.2f;
-                var firearm = owner.HandsController as Player.FirearmController;
-                var port = firearm?.CurrentFireport?.Original;
-                var forward = eye ? eye.forward : facing * Vector3.forward;
-                var cameraDelta = eye ? prop.transform.position - eye.position : Vector3.zero;
-                Shields.AiLog?.LogInfo(
-                    $"ShieldPose frame={Time.frameCount} shield={shield.TemplateId} pistol={pistol?.TemplateId} " +
-                    $"draw={draw:F3} aim={extension:F3} stowing={stowing} sprint={owner.Physical.Sprinting} reload={magazinePose:F3} " +
-                    $"anchor={anchor:F4} shoulders={animatedCenter:F4} anchorShift={anchorShift:F4} facing={facing.eulerAngles:F3} " +
-                    $"group={groupOffset:F4} motion={pose.Shield:F4} track={pose.ShieldTrack:F4} placement={pose.ShieldPlacement:F4} " +
-                    $"base={frame.ShieldPosition:F4} afterEditor={prop.transform.position:F4} rotation={prop.transform.eulerAngles:F3} " +
-                    $"cameraDelta={cameraDelta:F4} cameraDepth={Vector3.Dot(cameraDelta, forward):F4} " +
-                    $"leftTarget={l:F4} rightTarget={r:F4} marker={marker?.position} muzzle={port?.position} " +
-                    $"direction={(port ? firearm.WeaponDirection : Vector3.zero):F4} follow={owner.FirstPersonPointOfView && lastLeftWrist}");
-            }
             left.solver.IKPositionWeight = right.solver.IKPositionWeight = 1;
             left.solver.SetIKPosition(l);
             right.solver.SetIKPosition(r);
