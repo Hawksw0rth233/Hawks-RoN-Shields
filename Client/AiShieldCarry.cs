@@ -32,11 +32,14 @@ namespace Hawks.RonShields
                 || (sidearm != null && held == sidearm);
             if (!ready && !lowering)
             {
-                visual.SetActive(false);
+                if (visual.activeSelf) { visual.SetActive(false); ShieldLink.NotifyPose(owner); }
                 return;
             }
-            if (rendererPose.RenderAi(owner, limbs, lowering, !ready))
+            if (rendererPose.RenderAi(owner, limbs, lowering, !ready) && !visual.activeSelf)
+            {
                 visual.SetActive(true);
+                ShieldLink.NotifyPose(owner);
+            }
         }
 
         internal bool Switching { get; private set; }
@@ -337,6 +340,7 @@ namespace Hawks.RonShields
             visual.SetActive(false);
             Destroy(visual);
             visual = null;
+            ShieldLink.NotifyPose(owner);
         }
     }
 }

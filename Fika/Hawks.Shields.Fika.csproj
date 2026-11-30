@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SPTRoot Condition="'$(SPTRoot)' == ''">E:/SPT 4.1.6</SPTRoot>
+    <FikaAssembly Condition="'$(FikaAssembly)' == ''">$(SPTRoot)/BepInEx/plugins/Fika/Fika.Core.dll</FikaAssembly>
+    <Version>0.6.5</Version>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Hawks.Shields.Fika</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ItemComponent.Types">
+      <HintPath>$(SPTRoot)/EscapeFromTarkov_Data/Managed/ItemComponent.Types.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="EFT">
+      <HintPath>$(SPTRoot)/EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(SPTRoot)/BepInEx\core\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(SPTRoot)/EscapeFromTarkov_Data\Managed\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(SPTRoot)/EscapeFromTarkov_Data\Managed\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Comfort">
+      <HintPath>$(SPTRoot)/EscapeFromTarkov_Data\Managed\Comfort.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Hawks.RonShields.Client"><HintPath>../Client/bin/$(Configuration)/net472/Hawks.RonShields.Client.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Fika.Core">
+      <HintPath>$(FikaAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

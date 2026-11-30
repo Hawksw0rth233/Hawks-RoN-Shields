@@ -83,16 +83,16 @@ namespace Hawks.RonShields
             );
         }
 
-        internal bool RenderAi(Player player, LimbIK[] limbs, bool lowering, bool shieldOnly)
+        internal bool RenderAi(Player player, LimbIK[] limbs, bool lowering, bool shieldOnly, bool allowSimplified = false)
         {
             if (
                 !visual
-                || limbs == null
+                || (!allowSimplified && (limbs == null
                 || limbs.Length < 2
                 || !limbs[0]
                 || !limbs[1]
                 || !limbs[0].solver.initiated
-                || !limbs[1].solver.initiated
+                || !limbs[1].solver.initiated))
             )
                 return false;
             var fc = player.HandsController as Player.FirearmController;

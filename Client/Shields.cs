@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 
 namespace Hawks.RonShields
 {
-    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.4")]
+    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.5")]
     public sealed class Shields : BaseUnityPlugin
     {
         internal static GameObject Patrol,
@@ -88,6 +88,22 @@ namespace Hawks.RonShields
 
         void Start()
         {
+            var installed = BepInEx.Bootstrap.Chainloader.PluginInfos;
+            if (installed.TryGetValue("com.fika.core", out var fika)
+                && fika.Metadata.Version >= new System.Version(2, 4, 6)
+                && !installed.ContainsKey("team.aminus.ballisticshieldsfika"))
+            {
+                try
+                {
+                    var path = Path.Combine(Path.GetDirectoryName(Info.Location), "Hawks.Shields.Fika.module");
+                    var adapter = Assembly.LoadFrom(path).GetType("Hawks.Shields.Fika.ShieldSync", true);
+                    gameObject.AddComponent(adapter);
+                }
+                catch (Exception error)
+                {
+                    Logger.LogError($"Could not load optional Fika shield support: {error}");
+                }
+            }
             var plugins = BepInEx.Bootstrap.Chainloader.PluginInfos.Values
                 .OrderBy(plugin => plugin.Metadata.GUID)
                 .Select(plugin => plugin.Metadata.GUID + "@" + plugin.Metadata.Version);
@@ -112,7 +128,7 @@ namespace Hawks.RonShields
         void Awake()
         {
             AiLog = Logger;
-            Logger.LogInfo("ShieldPose diagnostics 0.6.4 (positions in metres)");
+            Logger.LogInfo("ShieldPose diagnostics 0.6.5 (positions in metres)");
             ShieldSettings.Bind(Config);
             var bank = AssetBundle.LoadFromFile(
                 Path.Combine(Path.GetDirectoryName(Info.Location), "hawks.ron.shields.bundle")
@@ -338,6 +354,12 @@ namespace Hawks.RonShields
             h.Patch(
                 AccessTools.Method(gun, "SetTriggerPressed", new[] { typeof(bool) }),
                 prefix: new HarmonyMethod(typeof(Shields), nameof(Trigger))
+            );
+            // Shot passes the adjusted position to both EFT and Fika's outgoing shot packet.
+            h.Patch(
+                AccessTools.Method(gun, "AdjustShotVectors"),
+                prefix: new HarmonyMethod(typeof(Shields), nameof(RememberShieldFireport)),
+                postfix: new HarmonyMethod(typeof(Shields), nameof(UseShieldFireport))
             );
             h.Patch(
                 AccessTools.Method(gun, "Shot"),
@@ -613,6 +635,18 @@ namespace Hawks.RonShields
         static bool Trigger(Player.FirearmController __instance, bool pressed) =>
             !ShieldCarry.Controls(__instance) || ShieldCarry.Current.Trigger(__instance, pressed);
 
+        static void RememberShieldFireport(
+            Player.FirearmController __instance, ref Vector3 position, out Vector3? __state)
+        {
+            __state = ShieldCarry.FiresRaisedSidearm(__instance) ? position : (Vector3?)null;
+        }
+
+        static void UseShieldFireport(ref Vector3 position, Vector3? __state)
+        {
+            if (__state.HasValue)
+                position = __state.Value;
+        }
+
         static void Fired(Player.FirearmController __instance, Weapon weapon)
         {
             if (ShieldCarry.Controls(__instance))
@@ -849,7 +883,7 @@ namespace Hawks.RonShields
         static void ExcludeShieldFromBotWeapons(BotOwner __0, ref Weapon __result)
         {
             var player = __0?.GetPlayer;
-            if (!player || AiShieldCarry.FindShield(player) == null)
+            if (!player || ShieldLink.IsReplica(player) || AiShieldCarry.FindShield(player) == null)
                 return;
             AiShieldCarry.For(player);
             if (Model(__result))
@@ -862,7 +896,7 @@ namespace Hawks.RonShields
             Callback<IFirearmHandsController> __1
         )
         {
-            if (!__instance.IsAI || AiShieldCarry.FindShield(__instance) == null)
+            if (!__instance.IsAI || ShieldLink.IsReplica(__instance) || AiShieldCarry.FindShield(__instance) == null)
                 return true;
             var carry = AiShieldCarry.For(__instance);
             if (carry.Switching)
@@ -895,7 +929,7 @@ namespace Hawks.RonShields
             if (!__instance.IsYourPlayer)
             {
                 if (
-                    !__instance.IsAI
+                    !__instance.IsAI || ShieldLink.IsReplica(__instance)
                     || AiShieldCarry.FindShield(__instance) == null
                     || !(item is Weapon)
                 )
@@ -1054,6 +1088,11 @@ namespace Hawks.RonShields
 
         static void BeforeVisuals(Player __instance)
         {
+            if (ShieldLink.IsReplica(__instance))
+            {
+                __instance.GetComponent<RemoteShieldPose>()?.RestoreGun();
+                return;
+            }
             if (__instance.IsYourPlayer && ShieldCarry.Current)
                 ShieldCarry.Current.RestoreArmOffsets();
             if (__instance.IsAI)
@@ -1062,6 +1101,11 @@ namespace Hawks.RonShields
 
         static void ThirdPerson(Player __instance, LimbIK[] ____limbs, Transform[] ____markers)
         {
+            if (ShieldLink.IsReplica(__instance))
+            {
+                __instance.GetComponent<RemoteShieldPose>()?.Render(____limbs);
+                return;
+            }
             if (__instance.IsAI)
             {
                 var ai = __instance.GetComponent<AiShieldCarry>();
@@ -1252,8 +1296,8 @@ namespace Hawks.RonShields
                 var aiWearer = body.GetComponentInParent<Player>();
                 if (
                     aiWearer
-                    && aiWearer.GetComponent<AiShieldCarry>() is AiShieldCarry ai
-                    && ai.IsRaised(equippedItem)
+                    && ((aiWearer.GetComponent<AiShieldCarry>() is AiShieldCarry ai && ai.IsRaised(equippedItem))
+                        || (ShieldLink.IsReplica(aiWearer) && aiWearer.GetComponent<RemoteShieldPose>() is RemoteShieldPose remote && remote.Showing(equippedItem)))
                 )
                 {
                     if (protection)
@@ -1261,7 +1305,7 @@ namespace Hawks.RonShields
                     Visual.SetActive(false);
                     return;
                 }
-                if (!Visual.activeSelf && aiWearer && aiWearer.IsAI)
+                if (!Visual.activeSelf && aiWearer && (aiWearer.IsAI || ShieldLink.IsReplica(aiWearer)))
                     Visual.SetActive(true);
                 if (PlaceOnBack(body.PlayerBones, body.Equipment, ShieldCarry.Current?.Selected))
                 {
@@ -1778,6 +1822,14 @@ namespace Hawks.RonShields
         internal static bool Controls(Player.FirearmController gun) =>
             Current && Current.Active && Current.owner.HandsController == gun;
 
+        internal static bool FiresRaisedSidearm(Player.FirearmController gun)
+        {
+            var carry = Current;
+            return carry && carry.prop && carry.owner && carry.owner.IsYourPlayer
+                && !carry.stowing && carry.draw >= 1f && carry.pistol != null
+                && carry.owner.HandsController == gun && ReferenceEquals(carry.pistol, gun.Item);
+        }
+
         internal bool HasSidearm => pistol != null;
 
         internal static bool Using(Weapon item) =>
@@ -1939,6 +1991,7 @@ namespace Hawks.RonShields
             playback.Reset();
             held = pending = delivered = replaying = stowing = Aiming = false;
             Current = this;
+            ShieldLink.NotifyPose(owner);
             if (ShieldStats.For(shield).HasPenalties)
                 owner.RecalculateEquipmentParams();
         }
@@ -1956,6 +2009,7 @@ namespace Hawks.RonShields
             if (Current == this)
             {
                 Current = null;
+                ShieldLink.NotifyPose(owner);
                 if (
                     owner
                     && owner.HealthController?.IsAlive == true

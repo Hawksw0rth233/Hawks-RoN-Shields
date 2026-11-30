@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 · Version 0.6.4
+SPT 4.1.6 · Version 0.6.5
 
 ## Build
 
@@ -10,6 +10,7 @@ Use the .NET 10 SDK and the .NET Framework 4.7.2 targeting pack. In PowerShell, 
 $env:SPTRoot = 'D:\Games\SPT'
 dotnet build Client -c Release
 dotnet build Server -c Release
+dotnet build Fika -c Release -p:FikaAssembly=D:/BuildRefs/Fika.Core.dll
 ```
 
 Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside Unity before running the editor build methods ShieldBuild.Run, ClearViewportBuild.Run and VantBuild.Run. The baked hand and shield motion is embedded from the three motion files in Client. The optional Python preparation scripts use RON_EXPORT for extracted input files.
@@ -17,6 +18,12 @@ Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside 
 ## Install
 
 Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+
+## 0.6.5
+
+Optional Fika support is included in the client folder. Package the Fika build output Hawks.Shields.Fika.dll beside the client as Hawks.Shields.Fika.module. Ordinary SPT installations do not need Fika. For co-op, use the same shield package on all peers and remove the old standalone shield addon. The bridge targets Fika.Core 2.4.6.
+
+Shield changes are sent on equipment and carry events. Joining players request the current shield states. The bridge also routes shield hits and durability changes. This release has been compiled against Fika; multiplayer interoperability has not been independently confirmed.
 
 ## 0.6.4
 

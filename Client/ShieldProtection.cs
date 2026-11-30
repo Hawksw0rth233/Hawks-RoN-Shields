@@ -398,6 +398,13 @@ namespace Hawks.RonShields
                     surface.PenetrationLevel,
                     destructibility
                 ) / Mathf.Max(.0001f, ShieldSettings.Scale(shieldItem));
+            if (Wearer && ShieldLink.NetworkActive)
+            {
+                var local = surface.transform.InverseTransformPoint(info.HitPoint);
+                var uv = window ? new Vector2(Mathf.InverseLerp(windowBounds.min.x, windowBounds.max.x, local.x),
+                    Mathf.InverseLerp(windowBounds.min.y, windowBounds.max.y, local.y)) : Vector2.zero;
+                if (ShieldLink.RouteHit(Wearer, shieldItem, info, shot, window, wear, uv)) return;
+            }
             if (window)
             {
                 bool intact = state.Window > 0;
@@ -434,6 +441,7 @@ namespace Hawks.RonShields
             }
 
             SetWorn(worn);
+            if (Wearer) ShieldLink.NotifyPose(Wearer);
         }
 
         internal void MarkBodyImpact(Vector3 point, Vector3 normal)
