@@ -10,6 +10,8 @@ using Fika.Core.Modding.Events;
 using Fika.Core.Networking;
 using Fika.Core.Networking.LiteNetLib;
 using Hawks.RonShields;
+using HarmonyLib;
+using RootMotion.FinalIK;
 using UnityEngine;
 
 namespace Hawks.Shields.Fika
@@ -26,8 +28,30 @@ namespace Hawks.Shields.Fika
         readonly HashSet<(string, bool, ShotId)> contacts = new HashSet<(string, bool, ShotId)>();
         readonly Queue<(string, bool, ShotId)> recentContacts = new Queue<(string, bool, ShotId)>();
         static bool IsReplica(Player p) => p is ObservedPlayer;
+        readonly Harmony visualHooks = new Harmony("com.hawks.ronshields.fika.visuals");
+        static readonly AccessTools.FieldRef<Player, LimbIK[]> PlayerLimbs =
+            AccessTools.FieldRefAccess<Player, LimbIK[]>("_limbs");
+
+        static void BeforeObservedVisuals(ObservedPlayer __instance, out RemoteShieldPose __state)
+        {
+            __instance.TryGetComponent(out __state);
+            if (__state) __state.RestoreGun();
+        }
+
+        static void AfterObservedVisuals(ObservedPlayer __instance, RemoteShieldPose __state)
+        {
+            if (__state) __state.Render(PlayerLimbs(__instance));
+        }
+
         void Awake()
         {
+            var observedPass = AccessTools.DeclaredMethod(typeof(ObservedPlayer), "ObservedVisualPass",
+                new[] { typeof(float), typeof(int) });
+            if (observedPass == null)
+                throw new MissingMethodException(typeof(ObservedPlayer).FullName, "ObservedVisualPass(float, int)");
+            visualHooks.Patch(observedPass,
+                prefix: new HarmonyMethod(typeof(ShieldSync), nameof(BeforeObservedVisuals)),
+                postfix: new HarmonyMethod(typeof(ShieldSync), nameof(AfterObservedVisuals)));
             FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(Created);
             FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(Destroyed);
             FikaEventDispatcher.SubscribeEvent<GameWorldStartedEvent>(WorldStarted);
@@ -39,6 +63,7 @@ namespace Hawks.Shields.Fika
 
         void OnDestroy()
         {
+            visualHooks.UnpatchSelf();
             FikaEventDispatcher.UnsubscribeEvent<GameWorldStartedEvent>(WorldStarted);
             FikaEventDispatcher.UnsubscribeEvent<FikaRaidStartedEvent>(RaidStarted);
             ShieldLink.NetworkHit -= RouteHit;

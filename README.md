@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 · Version 0.6.5
+SPT 4.1.6 · Version 0.6.6
 
 ## Build
 
@@ -18,6 +18,10 @@ Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside 
 ## Install
 
 Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+
+## 0.6.6
+
+Remote shields now use Fika's observed-player animation pass. Raising the shield selects the hand model and stowing it restores the back model. The bridge reuses existing equipment events and adds no polling or extra packets. Built against Fika.Core 2.4.6.
 
 ## 0.6.5
 

@@ -63,14 +63,14 @@ namespace Hawks.RonShields
         }
     }
 
-    internal sealed class RemoteShieldPose : MonoBehaviour
+    public sealed class RemoteShieldPose : MonoBehaviour
     {
         Player owner;
         Item item;
         GameObject visual;
         ShieldPreview pose;
         internal bool Showing(Item equipped) => visual && visual.activeSelf && item == equipped;
-        internal void RestoreGun() { if (pose) pose.RestoreGun(); }
+        public void RestoreGun() { if (pose) pose.RestoreGun(); }
 
         internal void Set(Player player, Item next)
         {
@@ -85,7 +85,7 @@ namespace Hawks.RonShields
             pose = gameObject.AddComponent<ShieldPreview>();
         }
 
-        internal void Render(LimbIK[] limbs)
+        public void Render(LimbIK[] limbs)
         {
             if (!visual) return;
             var hands = owner.HandsController as Player.FirearmController;
@@ -103,6 +103,12 @@ namespace Hawks.RonShields
             visual = null;
             item = null;
         }
-        void OnDisable() => Clear();
+        void OnDisable()
+        {
+            RestoreGun();
+            if (visual) visual.SetActive(false);
+        }
+
+        void OnDestroy() => Clear();
     }
 }
