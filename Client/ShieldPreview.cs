@@ -13,6 +13,7 @@ namespace Hawks.RonShields
         GameObject visual,
             created;
         Transform gun,
+            gunGrip,
             fingerRoot;
         readonly Transform[] fingers = new Transform[15];
         Vector3 gunPosition,
@@ -34,18 +35,19 @@ namespace Hawks.RonShields
         internal void DetachSidearm()
         {
             RestoreGun();
-            gun = null;
+            gun = gunGrip = null;
             gripBound = false;
         }
 
-        internal void BindAi(Item shield, GameObject model, Transform sidearm)
+        internal void BindAi(Item shield, GameObject model, Transform sidearm, Transform rightGrip = null)
         {
-            if (held == shield && visual == model && gun == sidearm)
+            if (held == shield && visual == model && gun == sidearm && gunGrip == rightGrip)
                 return;
             Release();
             held = shield;
             visual = model;
             gun = sidearm;
+            gunGrip = rightGrip;
         }
 
         void Advance(bool aim, bool lowering, bool sprint)
@@ -83,18 +85,28 @@ namespace Hawks.RonShields
             );
         }
 
-        internal bool RenderAi(Player player, LimbIK[] limbs, bool lowering, bool shieldOnly, bool allowSimplified = false)
+        internal bool RenderAi(
+            Player player,
+            LimbIK[] limbs,
+            bool lowering,
+            bool shieldOnly,
+            bool remote = false
+        )
         {
+            if (!visual)
+                return false;
+
             if (
-                !visual
-                || (!allowSimplified && (limbs == null
-                || limbs.Length < 2
-                || !limbs[0]
-                || !limbs[1]
-                || !limbs[0].solver.initiated
-                || !limbs[1].solver.initiated))
+                !remote
+                && (limbs == null
+                    || limbs.Length < 2
+                    || !limbs[0]
+                    || !limbs[1]
+                    || !limbs[0].solver.initiated
+                    || !limbs[1].solver.initiated)
             )
                 return false;
+
             var fc = player.HandsController as Player.FirearmController;
             bool sprint = player.Physical.Sprinting;
             bool aim =
@@ -110,7 +122,8 @@ namespace Hawks.RonShields
                 animated,
                 shieldOnly,
                 player.PlayerBones.Weapon_Root_Anim,
-                sprint && Shields.IsVant(held)
+                sprint && Shields.IsVant(held),
+                preserveRightArm: remote && fc != null && !gunGrip
             );
             return true;
         }
@@ -351,7 +364,8 @@ namespace Hawks.RonShields
             ShieldPose p,
             bool shieldOnly,
             Transform weaponSpace,
-            bool lockSprintArms = false
+            bool lockSprintArms = false,
+            bool preserveRightArm = false
         )
         {
             var v = this;
@@ -400,18 +414,23 @@ namespace Hawks.RonShields
                         if (up.sqrMagnitude > .001f)
                             reference = Quaternion.LookRotation(direction, up);
                     }
-                    v.gunFromGrip = Quaternion.Inverse(palm.rotation) * v.gun.rotation;
-                    v.gunOffset =
-                        Quaternion.Inverse(palm.rotation)
-                        * (v.gun.position - palm.position)
-                        / scale;
+                    if (!v.gunGrip)
+                    {
+                        v.gunFromGrip = Quaternion.Inverse(palm.rotation) * v.gun.rotation;
+                        v.gunOffset =
+                            Quaternion.Inverse(palm.rotation)
+                            * (v.gun.position - palm.position)
+                            / scale;
+                    }
                 }
-                v.gripRotation = Quaternion.Inverse(reference) * palm.rotation;
+                var initialGripRotation = v.gunGrip ? v.gunGrip.rotation : palm.rotation;
+                v.gripRotation = Quaternion.Inverse(reference) * initialGripRotation;
                 v.gripBound = true;
             }
             var wristRot = facing * ShieldMotion.WristDelta(p) * v.gripRotation;
             v.leftShoulder.Apply(l.bone1.transform, offset + frame.LeftShoulderShift);
-            v.rightShoulder.Apply(r.bone1.transform, frame.Upper - r.bone1.transform.position);
+            if (!preserveRightArm)
+                v.rightShoulder.Apply(r.bone1.transform, frame.Upper - r.bone1.transform.position);
             var normal = ShieldMotion.LiftLeftElbow(
                 l.bone1.transform.position,
                 l.bone2.transform.position,
@@ -431,6 +450,8 @@ namespace Hawks.RonShields
                 v.fingers
             );
             gripPlacement.Apply(limbs[0], p, weaponSpace ? weaponSpace.rotation : facing, scale);
+            if (preserveRightArm)
+                return;
             SolveArm(
                 limbs[1],
                 frame.Right,
@@ -442,10 +463,21 @@ namespace Hawks.RonShields
                 v.gunPosition = v.gun.localPosition;
                 v.gunRotation = v.gun.localRotation;
                 v.moved = true;
-                v.gun.SetPositionAndRotation(
-                    palm.position + wristRot * (v.gunOffset * scale),
-                    wristRot * v.gunFromGrip
-                );
+                if (v.gunGrip)
+                {
+                    // The observer's native animation can leave the wrist away from the gun.
+                    // Align the real grip marker to the solved wrist instead of caching that gap.
+                    var alignGrip = palm.rotation * Quaternion.Inverse(v.gunGrip.rotation);
+                    v.gun.rotation = alignGrip * v.gun.rotation;
+                    v.gun.position += palm.position - v.gunGrip.position;
+                }
+                else
+                {
+                    v.gun.SetPositionAndRotation(
+                        palm.position + wristRot * (v.gunOffset * scale),
+                        wristRot * v.gunFromGrip
+                    );
+                }
                 v.placedPosition = v.gun.localPosition;
                 v.placedRotation = v.gun.localRotation;
             }
@@ -540,7 +572,7 @@ namespace Hawks.RonShields
                 Destroy(created);
             }
             created = visual = null;
-            gun = null;
+            gun = gunGrip = null;
             held = null;
         }
 

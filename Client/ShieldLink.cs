@@ -85,14 +85,27 @@ namespace Hawks.RonShields
             pose = gameObject.AddComponent<ShieldPreview>();
         }
 
-        public void Render(LimbIK[] limbs)
+        public void Render(LimbIK[] limbs, Transform[] markers)
         {
-            if (!visual) return;
+            if (!visual)
+                return;
+
             var hands = owner.HandsController as Player.FirearmController;
             var holster = owner.Inventory?.Equipment?.GetSlot(EquipmentSlot.Holster)?.ContainedItem;
-            var gun = hands != null && hands.Item == holster ? hands.ControllerGameObject : null;
-            pose.BindAi(item, visual, gun ? gun.transform : null);
-            if (pose.RenderAi(owner, limbs, false, false, true)) visual.SetActive(true);
+            Transform gun = null;
+            var grip = markers != null && markers.Length > 1 ? markers[1] : null;
+            if (hands?.Item != null && holster != null && hands.Item.Id == holster.Id && grip)
+            {
+                gun = hands.WeaponRoot;
+                if (!gun || !grip.IsChildOf(gun))
+                {
+                    var controller = hands.ControllerGameObject;
+                    gun = controller && grip.IsChildOf(controller.transform) ? controller.transform : null;
+                }
+            }
+            pose.BindAi(item, visual, gun, gun ? grip : null);
+            if (pose.RenderAi(owner, limbs, false, false, remote: true))
+                visual.SetActive(true);
         }
 
         void Clear()

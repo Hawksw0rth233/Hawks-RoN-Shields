@@ -31,6 +31,8 @@ namespace Hawks.Shields.Fika
         readonly Harmony visualHooks = new Harmony("com.hawks.ronshields.fika.visuals");
         static readonly AccessTools.FieldRef<Player, LimbIK[]> PlayerLimbs =
             AccessTools.FieldRefAccess<Player, LimbIK[]>("_limbs");
+        static readonly AccessTools.FieldRef<Player, Transform[]> PlayerMarkers =
+            AccessTools.FieldRefAccess<Player, Transform[]>("_markers");
 
         static void BeforeObservedVisuals(ObservedPlayer __instance, out RemoteShieldPose __state)
         {
@@ -40,7 +42,7 @@ namespace Hawks.Shields.Fika
 
         static void AfterObservedVisuals(ObservedPlayer __instance, RemoteShieldPose __state)
         {
-            if (__state) __state.Render(PlayerLimbs(__instance));
+            if (__state) __state.Render(PlayerLimbs(__instance), PlayerMarkers(__instance));
         }
 
         void Awake()

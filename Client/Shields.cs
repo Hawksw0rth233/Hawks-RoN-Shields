@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 
 namespace Hawks.RonShields
 {
-    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.6")]
+    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.7")]
     public sealed class Shields : BaseUnityPlugin
     {
         internal static GameObject Patrol,
@@ -1095,7 +1095,7 @@ namespace Hawks.RonShields
         {
             if (ShieldLink.IsReplica(__instance))
             {
-                __instance.GetComponent<RemoteShieldPose>()?.Render(____limbs);
+                __instance.GetComponent<RemoteShieldPose>()?.Render(____limbs, ____markers);
                 return;
             }
             if (__instance.IsAI)
