@@ -99,24 +99,22 @@ namespace Hawks.RonShields
                     var adapter = Assembly.LoadFrom(path).GetType("Hawks.Shields.Fika.ShieldSync", true);
                     gameObject.AddComponent(adapter);
                 }
-                catch (Exception error)
+                catch (Exception)
                 {
-                    Logger.LogError($"Could not load optional Fika shield support: {error}");
+                    // An unavailable Fika adapter must not prevent the shield mod from loading.
                 }
             }
             var harmony = new Harmony(Info.Metadata.GUID);
-            AssCompatibility.Install(harmony, Config, Logger);
+            AssCompatibility.Install(harmony, Config);
             if (
                 BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(
                     "com.tyfon.uifixes",
                     out var uiFixes
                 ) && uiFixes.Instance
             )
-                ShieldItemPreview.InstallQuickRepair(
-                    harmony,
-                    uiFixes.Instance.GetType().Assembly,
-                    Logger
-                );
+                ShieldItemPreview.InstallQuickRepair(harmony, uiFixes.Instance.GetType().Assembly);
+
+            Logger.LogInfo("Ballistic Shields loaded.");
         }
 
         void Awake()
@@ -170,7 +168,7 @@ namespace Hawks.RonShields
                     h.Patch(m, postfix: new HarmonyMethod(typeof(Shields), hook));
             }
             ShieldItemPreview.Install(h);
-            FireteamPortraits.Install(h, Logger);
+            FireteamPortraits.Install(h);
             ShieldMelee.Install(h);
             ShieldImpactAudio.Install(h);
             ShieldImpactMarks.Install(h);
@@ -1250,13 +1248,11 @@ namespace Hawks.RonShields
             // surfaces opt out.
             if (!protection)
                 protection = Visual.GetComponent<ShieldProtection>();
-            int repaired = protection ? protection.RestoreProjectileLayers() : 0;
+            if (protection)
+                protection.RestoreProjectileLayers();
             var contacts = Visual.GetComponent<ShieldOwnerContacts>();
             if (contacts)
                 contacts.RefreshAfterReparent();
-            Debug.Log(
-                $"[RoN Shields] reparented shield {equippedItem.Id}: restored {repaired} projectile layers; protection={!!protection} active={Visual.activeInHierarchy}"
-            );
         }
 
         void OnTransformParentChanged()

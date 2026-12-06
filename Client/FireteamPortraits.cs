@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Emit;
-using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
 using EFT.InventoryLogic;
@@ -20,7 +19,7 @@ namespace Hawks.RonShields
             EquipmentSlot.Scabbard,
         };
 
-        internal static void Install(Harmony harmony, ManualLogSource logger)
+        internal static void Install(Harmony harmony)
         {
             var menu = AccessTools.TypeByName("pitTeam.Components.SquadControlMenuUi");
             if (menu == null)
@@ -29,12 +28,7 @@ namespace Hawks.RonShields
             var coroutine = AccessTools.Method(menu, "LoadTeammatePortraitCoroutine");
             var moveNext = coroutine == null ? null : AccessTools.EnumeratorMoveNext(coroutine);
             if (moveNext == null)
-            {
-                logger.LogWarning(
-                    "PiT Fireteam portrait compatibility could not find the roster renderer."
-                );
                 return;
-            }
 
             try
             {
@@ -43,11 +37,9 @@ namespace Hawks.RonShields
                     transpiler: new HarmonyMethod(typeof(FireteamPortraits), nameof(ReplaceRequest))
                 );
             }
-            catch (Exception error)
+            catch (Exception)
             {
-                logger.LogWarning(
-                    $"PiT Fireteam portrait compatibility could not be applied: {error.Message}"
-                );
+                // An unsupported PiT build can keep using its original portrait renderer.
             }
         }
 

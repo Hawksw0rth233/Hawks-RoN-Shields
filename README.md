@@ -21,7 +21,7 @@ Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepIn
 
 ## 0.6.7
 
-Fixed the sidearm alignment other players see when you raise a shield in Fika. The pistol's grip now follows the right wrist, and the player's native right-arm pose is used when the grip marker is unavailable. The fix runs in Fika's existing animation pass.
+Fixed the sidearm alignment other players see when you raise a shield in Fika. The pistol's grip follows the right wrist, and the player's native right-arm pose is used when the grip marker is unavailable. Ballistic Shields now writes a single line after loading.
 
 ## 0.6.6
 

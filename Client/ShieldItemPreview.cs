@@ -288,8 +288,7 @@ namespace Hawks.RonShields
 
         internal static void InstallQuickRepair(
             Harmony harmony,
-            System.Reflection.Assembly assembly,
-            BepInEx.Logging.ManualLogSource logger
+            System.Reflection.Assembly assembly
         )
         {
             var type = assembly.GetType("UIFixes.RepairInteractions");
@@ -301,10 +300,7 @@ namespace Hawks.RonShields
                 null
             );
             if (filter?.ReturnType != typeof(bool))
-            {
-                logger.LogWarning("UI Fixes quick repair filter unavailable.");
                 return;
-            }
             harmony.Patch(
                 filter,
                 postfix: new HarmonyMethod(

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
-using BepInEx.Logging;
 using EFT.InventoryLogic;
 using HarmonyLib;
 
@@ -20,7 +19,7 @@ namespace Hawks.RonShields
         static ConfigEntry<bool> repairShields;
         static AccessTools.FieldRef<InventoryController> inventory;
 
-        internal static void Install(Harmony harmony, ConfigFile config, ManualLogSource logger)
+        internal static void Install(Harmony harmony, ConfigFile config)
         {
             var plugin = Chainloader.PluginInfos.Values.FirstOrDefault(info =>
                 string.Equals(
@@ -50,12 +49,7 @@ namespace Hawks.RonShields
                 || repair == null
                 || !repair.IsStatic
             )
-            {
-                logger.LogWarning(
-                    "This A.S.S. build does not expose the expected equipment repair routine."
-                );
                 return;
-            }
 
             inventory = AccessTools.StaticFieldRefAccess<InventoryController>(field);
             repairShields = config.Bind(
