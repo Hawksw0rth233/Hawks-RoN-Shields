@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 
 namespace Hawks.RonShields
 {
-    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.7")]
+    [BepInPlugin("com.hawks.ronshields.client", "Hawks's Ballistic Shields", "0.6.8")]
     public sealed class Shields : BaseUnityPlugin
     {
         internal static GameObject Patrol,

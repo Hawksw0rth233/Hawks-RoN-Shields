@@ -233,6 +233,7 @@ namespace Hawks.RonShields
         readonly HashSet<ShotId> staminaShots = new HashSet<ShotId>();
         bool worn = true;
         float lastScale = -1,
+            lastWindowScale = -1,
             lastBodyClass = -1,
             lastWindowClass = -1;
         bool lastBodyIntact,
@@ -334,7 +335,7 @@ namespace Hawks.RonShields
             for (int i = 0; i < colliders.Length; i++)
                 colliders[i].enabled =
                     value
-                    && ShieldSettings.Scale(shieldItem) > 0
+                    && ShieldSettings.Scale(shieldItem, windowParts[i]) > 0
                     && (windowParts[i] ? state.Window : state.Body) > 0;
             if (ownerContacts)
                 ownerContacts.enabled = worn;
@@ -395,7 +396,7 @@ namespace Hawks.RonShields
                     info.ArmorDamage,
                     surface.PenetrationLevel,
                     destructibility
-                ) / Mathf.Max(.0001f, ShieldSettings.Scale(shieldItem));
+                ) / Mathf.Max(.0001f, ShieldSettings.Scale(shieldItem, window));
             if (Wearer && ShieldLink.NetworkActive)
             {
                 var local = surface.transform.InverseTransformPoint(info.HitPoint);
@@ -467,7 +468,8 @@ namespace Hawks.RonShields
         {
             if (state == null)
                 return;
-            float scale = ShieldSettings.Scale(shieldItem);
+            float scale = ShieldSettings.Scale(shieldItem, false);
+            float windowScale = ShieldSettings.Scale(shieldItem, true);
             float body = ShieldSettings.Armor(shieldItem, false);
             float window = ShieldSettings.Armor(shieldItem, true);
             if (lastBodyClass != body || lastWindowClass != window)
@@ -480,9 +482,10 @@ namespace Hawks.RonShields
                 lastBodyClass = body;
                 lastWindowClass = window;
             }
-            if (lastScale != scale)
+            if (lastScale != scale || lastWindowScale != windowScale)
             {
                 lastScale = scale;
+                lastWindowScale = windowScale;
                 SetWorn(worn);
             }
             if (lastBodyIntact != (state.Body > 0) || lastWindowIntact != (state.Window > 0))

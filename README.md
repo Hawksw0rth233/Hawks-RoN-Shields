@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 · Version 0.6.7
+SPT 4.1.6 · Version 0.6.8
 
 ## Build
 
@@ -18,6 +18,10 @@ Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside 
 ## Install
 
 Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+
+## 0.6.8
+
+Prapor LL3 now sells the Vant LM C, LM O and VM. Peacekeeper LL3 sells the Ballistic Shield and HRT Ballistic Shield. You can adjust body and viewport durability separately in F12. Both settings inherit your previous multiplier, and existing shields keep their current condition.
 
 ## 0.6.7
 

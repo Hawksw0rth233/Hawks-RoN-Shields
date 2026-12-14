@@ -262,6 +262,22 @@ public sealed class Shields(
     {
         string key = shield[..21] + "b" + shield[^1] + "0";
         string root = key[..23] + "1";
+        var parts = CreateSet(shield, key, viewport);
+        globals.ItemPresets[key] = new Preset
+        {
+            Id = key,
+            Encyclopedia = shield,
+            Parent = root,
+            Type = "Preset",
+            Name = name,
+            ChangeWeaponName = false,
+            Items = parts,
+        };
+    }
+
+    internal static List<Item> CreateSet(string shield, string key, bool viewport)
+    {
+        string root = key[..23] + "1";
         var parts = new List<Item>
         {
             new Item { Id = root, Template = shield },
@@ -283,16 +299,7 @@ public sealed class Shields(
                     WindowFor(shield).Max
                 )
             );
-        globals.ItemPresets[key] = new Preset
-        {
-            Id = key,
-            Encyclopedia = shield,
-            Parent = root,
-            Type = "Preset",
-            Name = name,
-            ChangeWeaponName = false,
-            Items = parts,
-        };
+        return parts;
     }
 
     static Item PresetPart(

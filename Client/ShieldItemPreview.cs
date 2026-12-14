@@ -193,10 +193,13 @@ namespace Hawks.RonShields
             if (!IsShield(__instance.Item))
                 return;
             var hp = ShieldCondition.Load(__instance.Item);
-            float scale = ShieldSettings.Scale(__instance.Item);
+            var item = __instance.Item;
             __0 =
                 hp.BodyMax + hp.WindowMax > 0
-                    ? Points((hp.Body + hp.Window) * scale, (hp.BodyMax + hp.WindowMax) * scale)
+                    ? Points(
+                        ShieldSettings.Total(item, hp.Body, hp.Window),
+                        ShieldSettings.Total(item, hp.BodyMax, hp.WindowMax)
+                    )
                     : "";
         }
 
@@ -443,11 +446,9 @@ namespace Hawks.RonShields
             Add(
                 EItemAttributeId.ArmorPoints,
                 () => Local("Armor points", "护甲点数", "アーマーポイント"),
-                () => (condition.Body + condition.Window) * ShieldSettings.Scale(item),
+                () => ShieldSettings.Total(item, condition.Body, condition.Window),
                 () =>
-                    ((condition.Body + condition.Window) * ShieldSettings.Scale(item)).ToString(
-                        "0.#"
-                    )
+                    ShieldSettings.Total(item, condition.Body, condition.Window).ToString("0.#")
             );
             Add(
                 EItemAttributeId.ArmorZone,

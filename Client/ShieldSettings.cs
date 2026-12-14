@@ -19,7 +19,8 @@ namespace Hawks.RonShields
         };
         static readonly ConfigEntry<float>[] Body = new ConfigEntry<float>[5],
             Window = new ConfigEntry<float>[5],
-            Durability = new ConfigEntry<float>[5];
+            BodyDurability = new ConfigEntry<float>[5],
+            WindowDurability = new ConfigEntry<float>[5];
 
         internal static void Bind(ConfigFile config)
         {
@@ -45,15 +46,25 @@ namespace Hawks.RonShields
             for (int i = 0; i < Names.Length; i++)
             {
                 string section = $"0{i + 1} {Names[i]}";
-                Durability[i] = config.Bind(
-                    section,
-                    "Durability Multiplier",
-                    100f,
-                    new ConfigDescription(
-                        "Effective durability percentage for every armor part. Applies to existing shields without restoring their condition.",
-                        new AcceptableValueRange<float>(0, 500)
-                    )
-                );
+                // Migrate the former per-shield percentage once, preserving existing condition.
+                var legacy = config.Bind(section, "Durability Multiplier", 100f, "Legacy setting");
+                var previous = Mathf.Clamp(legacy.Value, 0f, 500f);
+                config.Remove(legacy.Definition);
+                BodyDurability[i] = BindPart("Shield Body");
+                if (i != 2 && i != 3)
+                    WindowDurability[i] = BindPart("Viewport");
+
+                ConfigEntry<float> BindPart(string part) =>
+                    config.Bind(
+                        section,
+                        part + " Durability Multiplier",
+                        previous,
+                        new ConfigDescription(
+                            "Effective durability in percent. Does not restore lost condition.",
+                            new AcceptableValueRange<float>(0, 500)
+                        )
+                    );
+
                 Body[i] = config.Bind(
                     section,
                     "Shield Body Armor Class",
@@ -97,10 +108,18 @@ namespace Hawks.RonShields
             }
         }
 
-        internal static float Scale(Item item)
+        internal static float Scale(Item item, bool window)
         {
             int i = Index(item);
-            return i < 0 ? 1f : Durability[i].Value * .01f;
+            if (i < 0)
+                return 1f;
+            var entry = window ? WindowDurability[i] : BodyDurability[i];
+            return (entry?.Value ?? 0f) * .01f;
+        }
+
+        internal static float Total(Item item, float body, float window)
+        {
+            return body * Scale(item, false) + window * Scale(item, true);
         }
 
         internal static float Armor(Item item, bool window)
