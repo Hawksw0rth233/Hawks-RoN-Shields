@@ -4,7 +4,7 @@ SPT 4.1.6 · Version 0.6.8
 
 ## Build
 
-Use the .NET 10 SDK and the .NET Framework 4.7.2 targeting pack. In PowerShell, point SPTRoot at your SPT installation and build both projects.
+Use the .NET 10 SDK and the .NET Framework 4.7.2 targeting pack. In PowerShell, point SPTRoot at your SPT installation and build all three projects.
 
 ```powershell
 $env:SPTRoot = 'D:\Games\SPT'
@@ -17,11 +17,11 @@ Open the Unity folder with Unity 2022.3.43f1. Create the Build directory beside 
 
 ## Install
 
-Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
+Copy Hawks.RonShields.Client.dll and the three hawks.ron.*.bundle files to BepInEx/plugins/Hawks-RoNShields/. Rename Hawks.Shields.Fika.dll to Hawks.Shields.Fika.module and place it in the same client folder. Copy Hawks.RonShields.Server.dll to SPT_Runtime/user/mods/Hawks-RoNShields/.
 
 ## 0.6.8
 
-Prapor LL3 now sells the Vant LM C, LM O and VM. Peacekeeper LL3 sells the Ballistic Shield and HRT Ballistic Shield. You can adjust body and viewport durability separately in F12. Both settings inherit your previous multiplier, and existing shields keep their current condition.
+Kollontay's security guards now spawn with a Ballistic Shield or an HRT Ballistic Shield and a sidearm, including when APBS is installed. Prapor LL3 now sells the Vant LM C, LM O and VM. Peacekeeper LL3 sells the Ballistic Shield and HRT Ballistic Shield. You can adjust body and viewport durability separately in F12. Both settings inherit your previous multiplier, and existing shields keep their current condition.
 
 ## 0.6.7
 
