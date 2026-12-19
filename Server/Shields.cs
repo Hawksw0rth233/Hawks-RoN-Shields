@@ -165,7 +165,13 @@ public sealed class Shields(
             props.MinRepairKitDegradation =
             props.MaxRepairKitDegradation =
                 0;
-        props.Weight = 8;
+        // The two LM variants differ only in flap position. Armor parts carry no extra weight.
+        props.Weight = id switch
+        {
+            "692340510000000000000003" or "692340510000000000000004" => 14,
+            "692340510000000000000005" => 24,
+            _ => 8,
+        };
         props.WeapClass = "specialWeapon";
         props.CanSellOnRagfair = true;
         props.IsMountable = false;

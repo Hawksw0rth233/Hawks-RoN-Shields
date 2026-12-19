@@ -1,6 +1,6 @@
 # Ready or Not Shields
 
-SPT 4.1.6 · Version 0.6.8
+SPT 4.1.6 · Version 0.6.9
 
 ## Build
 
