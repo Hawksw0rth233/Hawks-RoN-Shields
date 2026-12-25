@@ -15,10 +15,10 @@ public sealed class ShieldOffers(TradersTable traders, HandbookHelper handbook) 
 
     public Task OnLoadAsync(CancellationToken token)
     {
-        for (int model = 1; model <= 5; model++)
+        for (int model = 1; model <= 6; model++)
         {
             string shield = $"69234051000000000000000{model}";
-            bool vant = model >= 3;
+            bool vant = model is >= 3 and <= 5;
             var assort = traders.GetTrader(vant ? Prapor : Peacekeeper)!.Assort;
             var set = Shields.CreateSet(shield, shield[..21] + "c" + model + "0", model is not (3 or 4));
             var root = set[0];

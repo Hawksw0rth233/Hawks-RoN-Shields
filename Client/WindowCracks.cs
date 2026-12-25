@@ -5,6 +5,8 @@ namespace Hawks.RonShields
 {
     public sealed class WindowCracks : MonoBehaviour
     {
+        public WindowCracks(System.IntPtr pointer) : base(pointer) { }
+
         const int Width = 512,
             Height = 256;
         MeshFilter window;
@@ -123,13 +125,13 @@ namespace Hawks.RonShields
                 PlotLine(middle, middle + Direction(angle + .5f) * reach * .34f);
             }
             for (int y = -2; y <= 2; y++)
-            for (int x = -2; x <= 2; x++)
-                if (x * x + y * y <= 4)
-                    SetPixel(
-                        Mathf.RoundToInt(center.x) + x,
-                        Mathf.RoundToInt(center.y) + y,
-                        JunctionColor
-                    );
+                for (int x = -2; x <= 2; x++)
+                    if (x * x + y * y <= 4)
+                        SetPixel(
+                            Mathf.RoundToInt(center.x) + x,
+                            Mathf.RoundToInt(center.y) + y,
+                            JunctionColor
+                        );
         }
 
         static Vector2 Direction(float angle) => new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));

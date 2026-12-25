@@ -15,14 +15,21 @@ namespace Hawks.Shields.Fika
         public string Shield;
         public bool Raised;
         public float Body, Window;
+        public byte Lamp;
+        public ushort Phase;
+        public string Cracks;
+        public bool Valid => Lamp <= 2 && (Raised || Lamp == 0)
+            && (Lamp == 2 ? (Phase < 500 || Phase is >= 2000 and < 8000 or >= 10000 and < 12000) : Phase == 0) && (Cracks?.Length ?? 0) <= 344;
         public void Serialize(NetDataWriter w)
         {
             w.Put(Actor); w.Put(Shield); w.Put(Raised); w.Put(Body); w.Put(Window);
+            w.Put(Lamp); w.Put(Phase); w.Put(Cracks ?? "");
         }
         public void Deserialize(NetDataReader r)
         {
             Actor = r.GetInt(); Shield = r.GetString(64); Raised = r.GetBool();
             Body = r.GetFloat(); Window = r.GetFloat();
+            Lamp = r.GetByte(); Phase = r.GetUShort(); Cracks = r.GetString(344);
         }
     }
 

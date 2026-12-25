@@ -7,6 +7,8 @@ namespace Hawks.RonShields
 {
     internal sealed class AiShieldCarry : MonoBehaviour
     {
+        public AiShieldCarry(System.IntPtr pointer) : base(pointer) { }
+
         Player owner;
         Item shield;
         GameObject visual;
@@ -28,7 +30,7 @@ namespace Hawks.RonShields
             var held = owner.HandsController?.Item;
             var sidearm = InSlot(owner, EquipmentSlot.Holster);
             bool ready =
-                owner.HandsController is Player.EmptyHandsController
+                owner.HandsController?.TryCast<Player.EmptyHandsController>() is Player.EmptyHandsController
                 || (sidearm != null && held == sidearm);
             if (!ready && !lowering)
             {
@@ -64,10 +66,10 @@ namespace Hawks.RonShields
             return Shields.Model(second) ? second : null;
         }
 
-        readonly System.Collections.Generic.List<Magazine> magazines =
-            new System.Collections.Generic.List<Magazine>();
-        readonly System.Collections.Generic.List<Ammo> cartridges =
-            new System.Collections.Generic.List<Ammo>();
+        readonly Il2CppSystem.Collections.Generic.List<Magazine> magazines =
+            new Il2CppSystem.Collections.Generic.List<Magazine>();
+        readonly Il2CppSystem.Collections.Generic.List<Ammo> cartridges =
+            new Il2CppSystem.Collections.Generic.List<Ammo>();
         float nextReloadAttempt;
 
         Magazine FindSpare(Weapon weapon)
@@ -113,7 +115,7 @@ namespace Hawks.RonShields
                     && (
                         magazine != null
                             ? magazine.CheckCompatibility(ammo)
-                            : System.Array.Exists(weapon.Chambers, slot => slot.CanAccept(ammo))
+                            : System.Array.Exists<EFT.InventoryLogic.Slot>(weapon.Chambers, slot => slot.CanAccept(ammo))
                     )
             );
             return cartridges.Count > 0;
@@ -124,7 +126,7 @@ namespace Hawks.RonShields
 
         Weapon Usable(EquipmentSlot slot)
         {
-            var gun = InSlot(owner, slot) as Weapon;
+            var gun = InSlot(owner, slot)?.TryCast<Weapon>();
             return gun != null && !Shields.Model(gun) && (Loaded(gun) || CanSupply(gun))
                 ? gun
                 : null;
@@ -132,12 +134,12 @@ namespace Hawks.RonShields
 
         static BotReload ReloadFor(BotWeaponManager manager, Weapon held)
         {
-            if (manager == null || held == null || manager.CurrentWeapon != held)
+            if (manager == null || held == null || !Shields.SameNative(manager.CurrentWeapon, held))
                 return null;
-            if (manager._currentWeaponInfo?.weapon == held)
+            if (Shields.SameNative(manager._currentWeaponInfo?.weapon, held))
                 return manager._currentWeaponInfo.Reload;
             foreach (var entry in manager.info.Values)
-                if (entry?.weapon == held)
+                if (Shields.SameNative(entry?.weapon, held))
                     return entry.Reload;
             return null;
         }
@@ -146,7 +148,7 @@ namespace Hawks.RonShields
         {
             var carry = For(player);
             var manager = player.AIData?.BotOwner?.WeaponManager;
-            var held = player.HandsController?.Item as Weapon;
+            var held = player.HandsController?.Item?.TryCast<Weapon>();
             if (held != null && !Shields.Model(held) && ReloadFor(manager, held)?.Reloading == true)
                 return held;
             return carry.Usable(EquipmentSlot.FirstPrimaryWeapon)
@@ -186,11 +188,11 @@ namespace Hawks.RonShields
                 reload.TryReload();
         }
 
-        internal bool IsRaised(Item item) => visual && visual.activeSelf && shield == item;
+        internal bool IsRaised(Item item) => visual && visual.activeSelf && Shields.SameNative(shield, item);
 
         internal void UseEmptyHands(Callback<IHandsController> callback = null)
         {
-            if (owner.HandsController is Player.EmptyHandsController empty)
+            if (owner.HandsController?.TryCast<Player.EmptyHandsController>() is Player.EmptyHandsController empty)
             {
                 callback?.Invoke(new Result<IHandsController>(empty));
                 return;
@@ -224,7 +226,7 @@ namespace Hawks.RonShields
                 if (!Switching)
                 {
                     preferred = lastPreferred = PreferredWeapon(owner);
-                    if (preferred == null && !(owner.HandsController is Player.EmptyHandsController))
+                    if (preferred == null && !(owner.HandsController?.TryCast<Player.EmptyHandsController>() is Player.EmptyHandsController))
                         UseEmptyHands();
                     else if (preferred != null && held != preferred)
                     {
@@ -239,8 +241,8 @@ namespace Hawks.RonShields
                 preferred != null && preferred != InSlot(owner, EquipmentSlot.Holster);
             bool ready =
                 preferred == null
-                    ? owner.HandsController is Player.EmptyHandsController
-                    : held == preferred;
+                    ? owner.HandsController?.TryCast<Player.EmptyHandsController>() is Player.EmptyHandsController
+                    : Shields.SameNative(held, preferred);
             if (usingPrimary || !ready || owner.IsInPronePose)
             {
                 if (rendererPose && visual && !rendererPose.Holstered)
@@ -255,7 +257,7 @@ namespace Hawks.RonShields
                 return;
             }
             lowering = false;
-            if (!visual || shield != selected)
+            if (!visual || !Shields.SameNative(shield, selected))
             {
                 Lower();
                 shield = selected;
@@ -265,7 +267,7 @@ namespace Hawks.RonShields
             }
             if (!rendererPose)
                 rendererPose = gameObject.AddComponent<ShieldPreview>();
-            var fc = owner.HandsController as Player.FirearmController;
+            var fc = owner.HandsController?.TryCast<Player.FirearmController>();
             var weaponModel = fc?.ControllerGameObject;
             rendererPose.BindAi(shield, visual, weaponModel ? weaponModel.transform : null);
         }

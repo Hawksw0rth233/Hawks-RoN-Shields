@@ -25,6 +25,15 @@ namespace Hawks.RonShields
 
     internal sealed class ShieldImpactMarks : MonoBehaviour
     {
+        private sealed class HookAfterRepair(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(ArmorRepairStrategy __instance, ref Il2CppSystem.Threading.Tasks.Task<IResult> __result) => AfterRepair(__instance._rootItem, ref __result);
+        }
+
+        public ShieldImpactMarks(System.IntPtr pointer) : base(pointer) { }
+
         internal sealed class Marks
         {
             internal readonly List<ShieldImpactMark> Impacts = new();
@@ -55,48 +64,70 @@ namespace Hawks.RonShields
         int revision = -1;
 
         Item shieldItem;
+        static readonly HashSet<ShieldImpactMarks> visible = new();
+        Marks current;
+
+        void OnEnable()
+        {
+            visible.Add(this);
+            if (shieldItem != null) Refresh(For(shieldItem));
+        }
+
+        void OnDisable() => visible.Remove(this);
+
+        internal static void Changed(Marks state, Item item)
+        {
+            foreach (var display in visible)
+                if (display && display.shieldItem != null &&
+                    (ReferenceEquals(display.current, state) ||
+                     (item != null && display.shieldItem.Id == item.Id)))
+                    display.Refresh(state);
+        }
 
         internal static void Bind(GameObject visual, Item shield)
         {
             var display = visual.GetComponent<ShieldImpactMarks>()
                 ?? visual.AddComponent<ShieldImpactMarks>();
             display.shieldItem = shield;
+            if (display.isActiveAndEnabled) display.Refresh(For(shield));
         }
 
         internal static bool IsImpactMesh(Mesh mesh) => quad && mesh == quad;
 
-        void LateUpdate() => Refresh(For(shieldItem));
 
-        internal static void Install(Harmony harmony)
+
+        internal static void Install()
         {
-            harmony.Patch(
-                AccessTools.Method(
-                    typeof(ArmorRepairStrategy),
-                    nameof(ArmorRepairStrategy.RepairItem)
-                ),
-                postfix: new HarmonyMethod(typeof(ShieldImpactMarks), nameof(AfterRepair))
-            );
+            new HookAfterRepair(AccessTools.Method(typeof(ArmorRepairStrategy), nameof(ArmorRepairStrategy.RepairItem))).Enable();
         }
 
-        static void AfterRepair(Item ____rootItem, ref Task<IResult> __result)
+        static void AfterRepair(Item ____rootItem, ref Il2CppSystem.Threading.Tasks.Task<IResult> __result)
         {
             if (ShieldItemPreview.IsShield(____rootItem))
-                __result = ClearAfterSuccess(__result, For(____rootItem));
+                __result = ShieldItemPreview.Bridge(ClearAfterSuccess(__result, For(____rootItem)));
         }
 
-        static async Task<IResult> ClearAfterSuccess(Task<IResult> operation, Marks state)
+        static async Task<IResult> ClearAfterSuccess(Il2CppSystem.Threading.Tasks.Task<IResult> operation, Marks state)
         {
             var result = await operation;
             if (result.Succeed && state != null && state.Impacts.Count > 0)
             {
                 state.Impacts.Clear();
                 state.Revision++;
+                Changed(state, null);
             }
             return result;
         }
 
         void Refresh(Marks state)
         {
+            if (!ReferenceEquals(current, state))
+            {
+                current = state;
+                revision = -1;
+                foreach (var node in visuals.Values) if (node) Destroy(node);
+                visuals.Clear();
+            }
             if (state == null || revision == state.Revision)
                 return;
             if (state.Impacts.Count > 0 && !PrepareMaterial())
@@ -147,17 +178,17 @@ namespace Hawks.RonShields
             const int size = 64;
             var pixels = new Color32[size * size];
             for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                var point = new Vector2((x + 0.5f) / size * 2 - 1, (y + 0.5f) / size * 2 - 1);
-                float angle = Mathf.Atan2(point.y, point.x);
-                float radius = point.magnitude;
-                float edge = .7f + .08f * Mathf.Sin(angle * 7) + .07f * Mathf.Cos(angle * 13);
-                float alpha = Mathf.Clamp01((edge - radius) * 8f);
-                float rim = Mathf.Clamp01(1f - Mathf.Abs(radius - .55f) * 13f);
-                byte shade = (byte)(13f + rim * 65f);
-                pixels[y * size + x] = new Color32(shade, shade, shade, (byte)(alpha * 235f));
-            }
+                for (int x = 0; x < size; x++)
+                {
+                    var point = new Vector2((x + 0.5f) / size * 2 - 1, (y + 0.5f) / size * 2 - 1);
+                    float angle = Mathf.Atan2(point.y, point.x);
+                    float radius = point.magnitude;
+                    float edge = .7f + .08f * Mathf.Sin(angle * 7) + .07f * Mathf.Cos(angle * 13);
+                    float alpha = Mathf.Clamp01((edge - radius) * 8f);
+                    float rim = Mathf.Clamp01(1f - Mathf.Abs(radius - .55f) * 13f);
+                    byte shade = (byte)(13f + rim * 65f);
+                    pixels[y * size + x] = new Color32(shade, shade, shade, (byte)(alpha * 235f));
+                }
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
             {
                 wrapMode = TextureWrapMode.Clamp,

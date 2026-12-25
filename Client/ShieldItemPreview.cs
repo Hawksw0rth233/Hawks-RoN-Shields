@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection.Emit;
+
 using System.Threading.Tasks;
 using EFT;
 using EFT.CameraControl;
@@ -14,118 +14,203 @@ namespace Hawks.RonShields
 {
     public sealed class ShieldItemPreview : MonoBehaviour
     {
-        internal static void Install(Harmony patches)
+        private sealed class HookShieldRepairAction(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
         {
-            patches.Patch(
-                AccessTools.PropertyGetter(typeof(Weapon), nameof(Weapon.ItemInteractionButtons)),
-                postfix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(ShieldRepairAction))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(ItemViewFactory), nameof(ItemViewFactory.LoadItemIcon)),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(UseShieldPartIcon))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(GridItemView), "UpdateItemValue"),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(GridCondition))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(EFT.UI.ItemSpecificationPanel), "RecreateAttributeBars"),
-                transpiler: new HarmonyMethod(typeof(ShieldItemPreview), nameof(ShieldAttributes))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(EFT.UI.ItemSpecificationPanel), "method_1"),
-                postfix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(HideGunCondition))
-            );
-            patches.Patch(
-                AccessTools.Method(
-                    typeof(EFT.UI.StaticIcons),
-                    "GetAttributeIcon",
-                    new[] { typeof(Enum) }
-                ),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(ConditionIcon))
-            );
-            patches.Patch(
-                AccessTools.Method(
-                    typeof(EFT.UI.ItemSpecificationPanel),
-                    "InitInteractionButtonsPanel"
-                ),
-                transpiler: new HarmonyMethod(typeof(ShieldItemPreview), nameof(InspectMenu))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(Slot), "CheckConflictingItems"),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(OneShield))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(SlotItemView), "ValidateDurability"),
-                postfix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(SlotBar))
-            );
-            patches.Patch(
-                AccessTools.PropertyGetter(typeof(RagfairOfferItemView), "ShowDurabilitySlider"),
-                postfix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(OfferBar))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(EFT.UI.Ragfair.OfferItemDescription), "AddCounter"),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(ShieldOfferCondition))
-            );
-
-            var swap = new HarmonyMethod(typeof(ShieldItemPreview), nameof(PreviewFactory));
-            patches.Patch(
-                AccessTools.Method(
-                    AccessTools.Inner(typeof(WeaponPreview), "CG_SetupItemPreview"),
-                    "method_1"
-                ),
-                transpiler: swap
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(ItemIconCreator), nameof(ItemIconCreator.RenderModel)),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(UseShieldSpriteModel))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(GridItemView), "SetInscription"),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(Caption))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(IconsHash), "GetItemHash", new[] { typeof(Item) }),
-                postfix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(IconHash))
-            );
-            patches.Patch(
-                AccessTools.Method(typeof(ItemIconCreator), "PoseModelByPivot"),
-                prefix: new HarmonyMethod(typeof(ShieldItemPreview), nameof(FaceCamera))
-            );
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Weapon __instance, ref Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> __result) => ShieldRepairAction(__instance, ref __result);
         }
 
-        static IEnumerable<CodeInstruction> PreviewFactory(IEnumerable<CodeInstruction> code)
+        private sealed class HookUseShieldPartIcon(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
         {
-            var sync = AccessTools.Method(typeof(ObjectsFactory), "CreateCleanLootPrefab");
-            int replaced = 0;
-            foreach (var op in code)
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(ref Item __0) => UseShieldPartIcon(ref __0);
+        }
+
+        private sealed class HookGridCondition(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(GridItemView __instance) => GridCondition(__instance);
+        }
+
+        private sealed class PanelRows
+        {
+            internal Item Item;
+            internal Il2CppSystem.Collections.Generic.List<ItemAttribute> Original, Temporary;
+        }
+
+        private sealed class HookPanelRows(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(EFT.UI.ItemSpecificationPanel __instance, out PanelRows __state)
             {
-                if (op.Calls(sync))
-                {
-                    op.opcode = OpCodes.Call;
-                    op.operand = AccessTools.Method(
-                        typeof(ShieldItemPreview),
-                        nameof(ForInspection)
-                    );
-                    replaced++;
-                }
-                yield return op;
+                __state = null;
+                var item = __instance._item;
+                if (!IsShield(item)) return;
+                var rows = PageAttributes(item);
+                if (rows == null || Shields.SameNative(rows, item.Attributes)) return;
+                __state = new PanelRows { Item = item, Original = item.Attributes, Temporary = rows };
+                item.Attributes = rows;
             }
-            if (replaced != 1)
-                throw new InvalidOperationException("Expected one preview model factory");
+
+            [SPTushonka.Reflection.Patching.PatchFinalizer]
+            static void Restore(PanelRows __state)
+            {
+                if (__state != null && Shields.SameNative(__state.Item.Attributes, __state.Temporary))
+                    __state.Item.Attributes = __state.Original;
+            }
         }
 
-        static GameObject ForInspection(
-            ObjectsFactory factory,
-            Item item,
-            ECameraType camera,
-            IPlayer player
-        )
+        private sealed class HookPanelButtons(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
         {
-            var model = Shields.Model(item);
-            return model ? Create(model) : factory.CreateCleanLootPrefab(item, camera, player);
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static bool Prefix(EFT.UI.ItemSpecificationPanel __instance, EFT.UI.ContextInteractions<EItemInfoButton> __0)
+            {
+                var item = __instance._item;
+                if (!IsShield(item)) return true;
+                var container = __instance._interactionButtonsContainer;
+                if (!container) return true;
+                var excluded = new Il2CppSystem.Collections.Generic.List<EItemInfoButton>();
+                excluded.Add(EItemInfoButton.Inspect);
+                ShieldButtons(item, ref excluded);
+                container.SubMenuContainer = __instance.transform;
+                container.Show(__0, null, excluded, item, null, false);
+                return false;
+            }
         }
 
+        // Supply only this mod's two missing slot backgrounds. Actual part icons
+        // continue to come from UseShieldPartIcon.
+        static void RegisterShieldSlots()
+        {
+            var cache = EFT.Utilities.ResourcesCache._storage;
+            if (cache == null) return;
+            const string body = "Slots/mod_shield_body", window = "Slots/mod_shield_window";
+            var needBody = !cache.ContainsKey(body) || cache[body] == null;
+            var needWindow = !cache.ContainsKey(window) || cache[window] == null;
+            if (!needBody && !needWindow) return;
+            var plate = EFT.Utilities.ResourcesCache.Pop<Sprite>("Slots/armor_plate");
+            if (!plate) return;
+            if (needBody) cache[body] = plate;
+            if (needWindow) cache[window] = plate;
+        }
+
+        private sealed class HookHideGunCondition(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(EFT.UI.ItemSpecificationPanel __instance)
+            {
+                if (IsShield(__instance._item)) RegisterShieldSlots();
+            }
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(EFT.UI.ItemSpecificationPanel __instance) => HideGunCondition(__instance._item, __instance._charDurability, __instance._masteringPanel, __instance._charMastering, __instance._itemLabels);
+        }
+
+
+        private sealed class HookOneShield(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static bool Prefix(Slot __instance, Item __0, ref Diz.LanguageExtensions.Option<bool> __result) => OneShield(__instance, __0, ref __result);
+        }
+
+        private sealed class HookSlotBar(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(SlotItemView __instance) => SlotBar(__instance, __instance._durabilitySlider);
+        }
+
+        private sealed class HookOfferBar(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(RagfairOfferItemView __instance) => OfferBar(__instance);
+        }
+
+        private sealed class HookShieldOfferCondition(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(EFT.UI.Ragfair.OfferItemDescription __instance, ref EItemAttributeId iconType, ref float value, ref float maxValue, ref string textColor) => ShieldOfferCondition(__instance._offer, ref iconType, ref value, ref maxValue, ref textColor);
+        }
+
+        private sealed class HookUseShieldSpriteModel(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(Item item, ref ItemIconCreator.SpriteFactory spriteFactory) => UseShieldSpriteModel(item, ref spriteFactory);
+        }
+
+        private sealed class HookCaption(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(GridItemView __instance, ref string __0) => Caption(__instance, ref __0);
+        }
+
+        private sealed class HookIconHash(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Item __0, ref int __result) => IconHash(__0, ref __result);
+        }
+
+        private sealed class HookFaceCamera(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(GameObject __0, Camera __1, PreviewPivot.IconSettings __3) => FaceCamera(__0, __1, __3);
+        }
+
+        private sealed class HookIncludeRepairableShield(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Item __0, ref bool __result) => IncludeRepairableShield(__0, ref __result);
+        }
+
+        public ShieldItemPreview(System.IntPtr pointer) : base(pointer) { }
+
+        internal static void Install()
+        {
+            new HookShieldRepairAction(AccessTools.PropertyGetter(typeof(Weapon), nameof(Weapon.ItemInteractionButtons))).Enable();
+            new HookUseShieldPartIcon(AccessTools.Method(typeof(ItemViewFactory), nameof(ItemViewFactory.LoadItemIcon))).Enable();
+            new HookGridCondition(AccessTools.Method(typeof(GridItemView), "SetItemValue")).Enable();
+            new HookPanelRows(AccessTools.Method(typeof(EFT.UI.ItemSpecificationPanel), "RecreateAttributeBars")).Enable();
+            new HookPanelButtons(AccessTools.Method(typeof(EFT.UI.ItemSpecificationPanel), "InitInteractionButtonsPanel")).Enable();
+            new HookHideGunCondition(AccessTools.Method(typeof(EFT.UI.ItemSpecificationPanel), "UpdateInfoWindowParameters")).Enable();
+            new HookOneShield(AccessTools.Method(typeof(Slot), "CheckConflictingItems")).Enable();
+            new HookSlotBar(AccessTools.Method(typeof(SlotItemView), "ValidateDurability")).Enable();
+            new HookOfferBar(AccessTools.Method(typeof(RagfairOfferItemView), "OnBeingExaminedChanged")).Enable();
+            new HookShieldOfferCondition(AccessTools.Method(typeof(EFT.UI.Ragfair.OfferItemDescription), "AddCounter")).Enable();
+
+
+            new HookUseShieldSpriteModel(AccessTools.Method(typeof(ItemIconCreator), nameof(ItemIconCreator.RenderModel))).Enable();
+            new HookCaption(AccessTools.Method(typeof(GridItemView), "SetInscription")).Enable();
+            new HookIconHash(AccessTools.Method(typeof(IconsHash), "GetItemHash", new[] { typeof(Item) })).Enable();
+            new HookFaceCamera(AccessTools.Method(typeof(ItemIconCreator), "PoseModelByPivot")).Enable();
+        }
+
+        internal static Il2CppSystem.Threading.Tasks.Task<T> Bridge<T>(System.Threading.Tasks.Task<T> pending)
+        {
+            var result = new Il2CppSystem.Threading.Tasks.TaskCompletionSource<T>();
+            _ = FinishTask();
+            return result.Task;
+            async System.Threading.Tasks.Task FinishTask()
+            {
+                try { result.TrySetResult(await pending); }
+                catch (System.OperationCanceledException) { result.TrySetCanceled(); }
+                catch (System.Exception e) { result.TrySetException(new Il2CppSystem.Exception(e.ToString())); }
+            }
+        }
         static void UseShieldSpriteModel(Item item, ref ItemIconCreator.SpriteFactory spriteFactory)
         {
             var shield = Shields.Model(item);
@@ -134,10 +219,11 @@ namespace Hawks.RonShields
 
             // The original renderer owns the task, donor model, and bundle lifetime.
             var render = spriteFactory;
-            spriteFactory = async (donor, donorPivot) =>
+            spriteFactory = (System.Func<GameObject, PreviewPivot, Il2CppSystem.Threading.Tasks.Task<Sprite>>)((model, pivot) => Bridge(RenderShield(model, pivot)));
+            async System.Threading.Tasks.Task<Sprite> RenderShield(GameObject donor, PreviewPivot donorPivot)
             {
                 if (!shield)
-                    return await render(donor, donorPivot);
+                    return await render.Invoke(donor, donorPivot);
 
                 var visual = Create(shield);
                 try
@@ -145,13 +231,14 @@ namespace Hawks.RonShields
                     foreach (var part in visual.GetComponentsInChildren<Transform>(true))
                         part.gameObject.layer = donor.layer;
 
-                    return await render(visual, visual.GetComponent<PreviewPivot>());
+                    return await render.Invoke(visual, visual.GetComponent<PreviewPivot>());
                 }
                 finally
                 {
                     Destroy(visual);
                 }
-            };
+            }
+            ;
         }
 
         static GameObject Create(GameObject model)
@@ -173,28 +260,18 @@ namespace Hawks.RonShields
             __3.boundsScale = .88f;
         }
 
-        enum ConditionId
-        {
-            Body = 6144001,
-            Window,
-        }
-
-        static void ConditionIcon(ref Enum __0)
-        {
-            if (__0 is ConditionId)
-                __0 = EItemAttributeId.Durability;
-        }
-
         static string Points(float current, float capacity) =>
             $"{Mathf.CeilToInt(current)}/{capacity}";
 
-        static void GridCondition(GridItemView __instance, ref string __0)
+        static void GridCondition(GridItemView __instance)
         {
             if (!IsShield(__instance.Item))
                 return;
             var hp = ShieldCondition.Load(__instance.Item);
             var item = __instance.Item;
-            __0 =
+            var label = __instance.ItemValue;
+            if (!label) return;
+            __instance.CurrentItemValue =
                 hp.BodyMax + hp.WindowMax > 0
                     ? Points(
                         ShieldSettings.Total(item, hp.Body, hp.Window),
@@ -224,11 +301,15 @@ namespace Hawks.RonShields
             iconType = EItemAttributeId.ArmorPoints;
         }
 
-        static void OfferBar(RagfairOfferItemView __instance, ref bool __result)
+        static void OfferBar(RagfairOfferItemView view)
         {
-            if (IsShield(__instance.Item))
-                __result = false;
+            if (IsShield(view.Item) && view._durabilitySlider)
+                view._durabilitySlider.ShowDurability = false;
         }
+
+        static bool ShieldTemplate(Item item) => item != null &&
+            (item.TemplateId == "692340510000000000000001"
+             || item.TemplateId == "692340510000000000000002" || Shields.IsG52(item) || Shields.IsVant(item));
 
         static bool OneShield(
             Slot __instance,
@@ -236,32 +317,32 @@ namespace Hawks.RonShields
             ref Diz.LanguageExtensions.Option<bool> __result
         )
         {
-            if (!(__instance.ParentItem is InventoryEquipment equipment))
+            if (!(__instance.ParentItem?.TryCast<InventoryEquipment>() is InventoryEquipment equipment))
                 return true;
             if (__0 != null && ShieldSettings.Backpack.Value)
             {
                 var backpack = equipment.GetSlot(EquipmentSlot.Backpack);
                 if (
                     (
-                        __instance == equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon)
-                        || __instance == equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon)
+                        Shields.SameNative(__instance, equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon))
+                        || Shields.SameNative(__instance, equipment.GetSlot(EquipmentSlot.SecondPrimaryWeapon))
                     )
-                    && IsShield(__0)
+                    && ShieldTemplate(__0)
                     && backpack?.ContainedItem is Item pack
                 )
                 {
                     __result = new Slot.ConflictingItemError(__0, equipment, pack);
                     return false;
                 }
-                if (__instance == backpack)
+                if (Shields.SameNative(__instance, backpack))
                 {
                     var first = equipment.GetSlot(EquipmentSlot.FirstPrimaryWeapon)?.ContainedItem;
                     var second = equipment
                         .GetSlot(EquipmentSlot.SecondPrimaryWeapon)
                         ?.ContainedItem;
                     var shield =
-                        IsShield(first) ? first
-                        : IsShield(second) ? second
+                        ShieldTemplate(first) ? first
+                        : ShieldTemplate(second) ? second
                         : null;
                     if (shield != null)
                     {
@@ -270,12 +351,12 @@ namespace Hawks.RonShields
                     }
                 }
             }
-            if (!IsShield(__0))
+            if (!ShieldTemplate(__0))
                 return true;
             foreach (var slot in equipment.Slots)
             {
                 var other = slot.ContainedItem;
-                if (slot == __instance || !IsShield(other) || other.Id == __0.Id)
+                if (Shields.SameNative(slot, __instance) || !ShieldTemplate(other) || other.Id == __0.Id)
                     continue;
                 __result = new Slot.ConflictingItemError(__0, equipment, other);
                 return false;
@@ -283,14 +364,13 @@ namespace Hawks.RonShields
             return true;
         }
 
-        static void ShieldRepairAction(Weapon __instance, ref IEnumerable<EItemInfoButton> __result)
+        static void ShieldRepairAction(Weapon __instance, ref Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> __result)
         {
             if (HasRepairableShieldPart(__instance))
                 __result = WithRepair(__result);
         }
 
         internal static void InstallQuickRepair(
-            Harmony harmony,
             System.Reflection.Assembly assembly
         )
         {
@@ -304,18 +384,12 @@ namespace Hawks.RonShields
             );
             if (filter?.ReturnType != typeof(bool))
                 return;
-            harmony.Patch(
-                filter,
-                postfix: new HarmonyMethod(
-                    typeof(ShieldItemPreview),
-                    nameof(IncludeRepairableShield)
-                )
-            );
+            new HookIncludeRepairableShield(filter).Enable();
         }
 
         static void IncludeRepairableShield(Item __0, ref bool __result)
         {
-            if (!__result && __0 is Weapon weapon)
+            if (!__result && __0?.TryCast<Weapon>() is Weapon weapon)
                 __result = HasRepairableShieldPart(weapon);
         }
 
@@ -334,50 +408,16 @@ namespace Hawks.RonShields
             return false;
         }
 
-        static IEnumerable<EItemInfoButton> WithRepair(IEnumerable<EItemInfoButton> buttons)
+        static Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> WithRepair(
+            Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> buttons)
         {
-            bool seen = false;
-            foreach (var button in buttons)
-            {
-                if (button == EItemInfoButton.Repair)
-                    seen = true;
-                yield return button;
-            }
-            if (!seen)
-                yield return EItemInfoButton.Repair;
+            var list = new Il2CppSystem.Collections.Generic.List<EItemInfoButton>();
+            foreach (var button in buttons) list.Add(button);
+            if (!list.Contains(EItemInfoButton.Repair)) list.Add(EItemInfoButton.Repair);
+            return list.Cast<Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton>>();
         }
 
-        static IEnumerable<CodeInstruction> InspectMenu(IEnumerable<CodeInstruction> code)
-        {
-            var show = AccessTools
-                .Method(typeof(EFT.UI.InteractionButtonsContainer), "Show")
-                .MakeGenericMethod(typeof(EItemInfoButton));
-            foreach (var op in code)
-            {
-                if (op.Calls(show))
-                {
-                    op.opcode = OpCodes.Call;
-                    op.operand = AccessTools.Method(typeof(ShieldItemPreview), nameof(ShowButtons));
-                }
-                yield return op;
-            }
-        }
-
-        static void ShowButtons(
-            EFT.UI.InteractionButtonsContainer container,
-            EFT.UI.ContextInteractions<EItemInfoButton> actions,
-            IReadOnlyDictionary<EItemInfoButton, string> names,
-            List<EItemInfoButton> exclusions,
-            Item item,
-            IReadOnlyDictionary<EItemInfoButton, Sprite> icons,
-            bool autoClose
-        )
-        {
-            ShieldButtons(item, ref exclusions);
-            container.Show(actions, names, exclusions, item, icons, autoClose);
-        }
-
-        static void ShieldButtons(Item __3, ref List<EItemInfoButton> __2)
+        static void ShieldButtons(Item __3, ref Il2CppSystem.Collections.Generic.List<EItemInfoButton> __2)
         {
             if (!IsShield(__3))
                 return;
@@ -398,24 +438,8 @@ namespace Hawks.RonShields
                     EItemInfoButton.TopUp,
                 }
             );
-            __2 = exclusions;
-        }
-
-        static IEnumerable<CodeInstruction> ShieldAttributes(IEnumerable<CodeInstruction> code)
-        {
-            var field = AccessTools.Field(typeof(Item), nameof(Item.Attributes));
-            foreach (var op in code)
-            {
-                if (op.LoadsField(field))
-                {
-                    op.opcode = OpCodes.Call;
-                    op.operand = AccessTools.Method(
-                        typeof(ShieldItemPreview),
-                        nameof(PageAttributes)
-                    );
-                }
-                yield return op;
-            }
+            __2 = new Il2CppSystem.Collections.Generic.List<EItemInfoButton>();
+            foreach (var option in exclusions) __2.Add(option);
         }
 
         static string Local(string en, string zh, string ja)
@@ -430,19 +454,58 @@ namespace Hawks.RonShields
 
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<
             Item,
-            List<ItemAttribute>
+            Il2CppSystem.Collections.Generic.List<ItemAttribute>
         > pages = new System.Runtime.CompilerServices.ConditionalWeakTable<
             Item,
-            List<ItemAttribute>
+            Il2CppSystem.Collections.Generic.List<ItemAttribute>
         >();
 
-        static List<ItemAttribute> PageAttributes(Item item) =>
+        static Il2CppSystem.Collections.Generic.List<ItemAttribute> PageAttributes(Item item) =>
             IsShield(item) ? pages.GetValue(item, MakeArmorRows) : item.Attributes;
 
-        static List<ItemAttribute> MakeArmorRows(Item item)
+        static string ClassSummary(Item item, ShieldCondition hp)
+        {
+            float body = ShieldSettings.Armor(item, false);
+            float window = ShieldSettings.Armor(item, true);
+            if (hp.WindowMax <= 0 || Mathf.Approximately(body, window))
+                return body.ToString("0.#");
+            return $"{body:0.#} / {window:0.#}";
+        }
+
+        static EFT.UI.MultiLineInfo ArmorBreakdown(Item item, ShieldCondition hp)
+        {
+            bool hasWindow = hp.WindowMax > 0;
+            var lines = new Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<EFT.UI.SingleLineInfo>(
+                hasWindow ? 2 : 1
+            );
+            float bodyClass = ShieldSettings.Armor(item, false);
+            lines[0] = Part(false, bodyClass, hp.Body, hp.BodyMax);
+            if (hasWindow)
+                lines[1] = Part(true, ShieldSettings.Armor(item, true), hp.Window, hp.WindowMax);
+            return new EFT.UI.MultiLineInfo(lines, Local("ARMOR POINTS", "护甲点数", "アーマーポイント"));
+
+            EFT.UI.SingleLineInfo Part(bool window, float level, float current, float maximum)
+            {
+                string name = window
+                    ? Local("VIEWPORT", "观察窗", "防弾窓")
+                    : Local("SHIELD BODY", "盾身", "盾本体");
+                float scale = ShieldSettings.Scale(item, window);
+                // EFT has badges for integer classes only. Never round a fractional class up.
+                int rank = Mathf.RoundToInt(level);
+                string label = window && Mathf.Approximately(level, bodyClass)
+                    ? "<space=1.5em>"
+                    : rank >= 1 && rank <= 6 && Mathf.Approximately(level, rank)
+                        ? ArmorPlatesFormatter.FormatArmorClassIcon(rank)
+                        : level.ToString("0.#");
+                string text = $"{label} {name} - {current * scale:0.#} / {maximum * scale:0.#}";
+                return new EFT.UI.SingleLineInfo(text, string.Empty, false);
+            }
+        }
+
+        static Il2CppSystem.Collections.Generic.List<ItemAttribute> MakeArmorRows(Item item)
         {
             var condition = ShieldCondition.Load(item);
-            var rows = new List<ItemAttribute>();
+            var rows = new Il2CppSystem.Collections.Generic.List<ItemAttribute>();
             Add(
                 EItemAttributeId.ArmorPoints,
                 () => Local("Armor points", "护甲点数", "アーマーポイント"),
@@ -464,10 +527,8 @@ namespace Hawks.RonShields
                 EItemAttributeId.ArmorClass,
                 () => Local("Armor class", "防弹等级", "アーマークラス"),
                 () => ShieldSettings.Armor(item, false),
-                () =>
-                    condition.WindowMax > 0
-                        ? $"{ShieldSettings.Armor(item, false):0.#} / {ShieldSettings.Armor(item, true):0.#}"
-                        : ShieldSettings.Armor(item, false).ToString("0.#")
+                () => ClassSummary(item, condition),
+                () => ArmorBreakdown(item, condition)
             );
             if (stats.HasPenalties)
             {
@@ -479,27 +540,39 @@ namespace Hawks.RonShields
             void AddPenalty(EItemAttributeId id, float value)
             {
                 rows.Add(
-                    new ItemAttribute(id)
+                    new ItemAttribute(Il2CppSystem.Enum.ToObject(Il2CppInterop.Runtime.Il2CppType.Of<EItemAttributeId>(), (int)id).Cast<Il2CppSystem.Enum>())
                     {
                         Name = id.GetName(),
-                        Base = () => value,
-                        StringValue = () => $"{value:0.#} %",
+                        Base = (Func<float>)(() => value),
+                        StringValue = (Func<string>)(() => $"{value:0.#} %"),
                         LabelVariations = EItemAttributeLabelVariations.Colored,
-                        DisplayType = () => EItemAttributeDisplayType.Compact,
+                        DisplayType = (Func<EItemAttributeDisplayType>)(() => EItemAttributeDisplayType.Compact),
                     }
                 );
             }
-            void Add(Enum id, Func<string> title, Func<float> number, Func<string> value)
+            void Add(
+                EItemAttributeId id,
+                Func<string> title,
+                Func<float> number,
+                Func<string> value,
+                Func<EFT.UI.MultiLineInfo> details = null
+            )
             {
-                rows.Add(
-                    new ItemAttribute(id)
-                    {
-                        DisplayNameFunc = title,
-                        Base = number,
-                        StringValue = value,
-                        DisplayType = () => EItemAttributeDisplayType.Compact,
-                    }
-                );
+                var row = new ItemAttribute(
+                    Il2CppSystem.Enum.ToObject(Il2CppInterop.Runtime.Il2CppType.Of<EItemAttributeId>(), (int)id)
+                        .Cast<Il2CppSystem.Enum>()
+                )
+                {
+                    DisplayNameFunc = title,
+                    Base = number,
+                    StringValue = value,
+                    DisplayType = (Func<EItemAttributeDisplayType>)(() => details == null
+                        ? EItemAttributeDisplayType.Compact
+                        : EItemAttributeDisplayType.CompactWithTooltip),
+                };
+                if (details != null)
+                    row.MultiLineInfo = details;
+                rows.Add(row);
             }
         }
 
@@ -546,10 +619,10 @@ namespace Hawks.RonShields
         {
             if (!IsShield(____item))
                 return;
-            ____charDurability.gameObject.SetActive(false);
-            ____masteringPanel.SetActive(false);
-            ____charMastering.gameObject.SetActive(false);
-            ____itemLabels.SetItemTypeText(
+            if (____charDurability) ____charDurability.gameObject.SetActive(false);
+            if (____masteringPanel) ____masteringPanel.SetActive(false);
+            if (____charMastering) ____charMastering.gameObject.SetActive(false);
+            if (____itemLabels) ____itemLabels.SetItemTypeText(
                 Local("Gear > Shields", "装备 > 盾牌", "装備 > シールド"),
                 false
             );

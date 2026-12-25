@@ -11,6 +11,7 @@ namespace Hawks.RonShields
 {
     internal static class FireteamPortraits
     {
+
         static readonly EquipmentSlot[] WeaponSlots =
         {
             EquipmentSlot.FirstPrimaryWeapon,
@@ -19,7 +20,7 @@ namespace Hawks.RonShields
             EquipmentSlot.Scabbard,
         };
 
-        internal static void Install(Harmony harmony)
+        internal static void Install()
         {
             var menu = AccessTools.TypeByName("pitTeam.Components.SquadControlMenuUi");
             if (menu == null)
@@ -32,10 +33,7 @@ namespace Hawks.RonShields
 
             try
             {
-                harmony.Patch(
-                    moveNext,
-                    transpiler: new HarmonyMethod(typeof(FireteamPortraits), nameof(ReplaceRequest))
-                );
+                { /* SPT 5 has no IL transpiler for this native method. */ }
             }
             catch (Exception)
             {
@@ -75,7 +73,7 @@ namespace Hawks.RonShields
             var tree = factory.FlatItemsToTree(factory.TreeToFlatItems(equipment));
             if (
                 !tree.Items.TryGetValue(equipment.Id, out var root)
-                || !(root is InventoryEquipment copy)
+                || !(root?.TryCast<InventoryEquipment>() is InventoryEquipment copy)
             )
                 return new PlayerIconRequest(equipment, customization);
             foreach (var slot in WeaponSlots)

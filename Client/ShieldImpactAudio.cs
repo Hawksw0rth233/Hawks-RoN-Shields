@@ -1,21 +1,25 @@
 using EFT;
 using EFT.Ballistics;
 using HarmonyLib;
-using Systems.Effects;
+using Il2CppSystems.Effects;
 using UnityEngine;
 
 namespace Hawks.RonShields
 {
     internal static class ShieldImpactAudio
     {
+        private sealed class HookFilterDuplicate(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(BallisticCollider hitCollider, Vector3 position, ref bool withDecal, ref float volume, bool isKnife, bool isGrenade) => FilterDuplicate(hitCollider, position, ref withDecal, ref volume, isKnife, isGrenade);
+        }
+
         static Effects effects;
 
-        internal static void Install(Harmony harmony)
+        internal static void Install()
         {
-            harmony.Patch(
-                AccessTools.Method(typeof(Effects.Effect), nameof(Effects.Effect.Emit)),
-                prefix: new HarmonyMethod(typeof(ShieldImpactAudio), nameof(FilterDuplicate))
-            );
+            new HookFilterDuplicate(AccessTools.Method(typeof(Effects.Effect), nameof(Effects.Effect.Emit))).Enable();
         }
 
         internal static bool Play(MaterialType material, Vector3 point)
@@ -39,21 +43,12 @@ namespace Hawks.RonShields
             )
                 return false;
             var clip = bank.PickSingleClip(0);
-            return clip
-                && BetterAudio.Instance.TryPlayAtPoint(
-                    out _,
-                    point,
-                    clip,
-                    BetterAudio.AudioSourceGroupType.Impacts,
-                    Mathf.CeilToInt(bank.Rolloff),
-                    bank.RandomVolume,
-                    EOcclusionTest.None,
-                    null,
-                    true,
-                    true,
-                    true,
-                    true
-                );
+            if (!clip) return false;
+            var options = PlayOptions.Default;
+            options.volume = bank.RandomVolume;
+            options.occlusionTest = EOcclusionTest.None;
+            return BetterAudio.Instance.PlayAtPoint(point, clip, BetterAudio.AudioSourceGroupType.Impacts,
+                Mathf.CeilToInt(bank.Rolloff), ref options, -1f) != null;
         }
 
         // EFT may queue a stock visual effect for the very same contact.
@@ -66,7 +61,7 @@ namespace Hawks.RonShields
             bool isGrenade
         )
         {
-            if (!(hitCollider is ShieldSurface surface))
+            if (!(hitCollider?.TryCast<ShieldSurface>() is ShieldSurface surface))
                 return;
             if (surface.ConsumePlayedContact(position))
                 volume = 0f;

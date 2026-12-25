@@ -27,33 +27,35 @@ namespace Hawks.Shields.Fika
 
         readonly HashSet<(string, bool, ShotId)> contacts = new HashSet<(string, bool, ShotId)>();
         readonly Queue<(string, bool, ShotId)> recentContacts = new Queue<(string, bool, ShotId)>();
-        static bool IsReplica(Player p) => p is ObservedPlayer;
-        readonly Harmony visualHooks = new Harmony("com.hawks.ronshields.fika.visuals");
-        static readonly AccessTools.FieldRef<Player, LimbIK[]> PlayerLimbs =
-            AccessTools.FieldRefAccess<Player, LimbIK[]>("_limbs");
-        static readonly AccessTools.FieldRef<Player, Transform[]> PlayerMarkers =
-            AccessTools.FieldRefAccess<Player, Transform[]>("_markers");
+        static FikaPlayer AsFika(IPlayer actor) =>
+            actor as FikaPlayer ?? (actor as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<FikaPlayer>();
+        static bool IsReplica(Player p) => p?.TryCast<ObservedPlayer>() != null;
+        public ShieldSync(IntPtr pointer) : base(pointer) { }
 
-        static void BeforeObservedVisuals(ObservedPlayer __instance, out RemoteShieldPose __state)
-        {
-            __instance.TryGetComponent(out __state);
-            if (__state) __state.RestoreGun();
-        }
+        private readonly VisualPatch visualHooks = new();
 
-        static void AfterObservedVisuals(ObservedPlayer __instance, RemoteShieldPose __state)
+        private sealed class VisualPatch : SPTushonka.Reflection.Patching.ModulePatch
         {
-            if (__state) __state.Render(PlayerLimbs(__instance), PlayerMarkers(__instance));
+            protected override System.Reflection.MethodBase GetTargetMethod() =>
+                AccessTools.DeclaredMethod(typeof(ObservedPlayer), "ObservedVisualPass", new[] { typeof(float), typeof(int) });
+
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            private static void Prefix(ObservedPlayer __instance, out RemoteShieldPose __state)
+            {
+                __instance.TryGetComponent(out __state);
+                if (__state) __state.RestoreGun();
+            }
+
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            private static void Postfix(ObservedPlayer __instance, RemoteShieldPose __state)
+            {
+                if (__state) __state.Render(__instance._limbs, __instance._markers);
+            }
         }
 
         void Awake()
         {
-            var observedPass = AccessTools.DeclaredMethod(typeof(ObservedPlayer), "ObservedVisualPass",
-                new[] { typeof(float), typeof(int) });
-            if (observedPass == null)
-                throw new MissingMethodException(typeof(ObservedPlayer).FullName, "ObservedVisualPass(float, int)");
-            visualHooks.Patch(observedPass,
-                prefix: new HarmonyMethod(typeof(ShieldSync), nameof(BeforeObservedVisuals)),
-                postfix: new HarmonyMethod(typeof(ShieldSync), nameof(AfterObservedVisuals)));
+            if (!global::Fika.Core.Main.Utils.FikaBackendUtils.IsHeadless) visualHooks.Enable();
             FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(Created);
             FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(Destroyed);
             FikaEventDispatcher.SubscribeEvent<GameWorldStartedEvent>(WorldStarted);
@@ -65,7 +67,7 @@ namespace Hawks.Shields.Fika
 
         void OnDestroy()
         {
-            visualHooks.UnpatchSelf();
+            if (!global::Fika.Core.Main.Utils.FikaBackendUtils.IsHeadless) visualHooks.Disable();
             FikaEventDispatcher.UnsubscribeEvent<GameWorldStartedEvent>(WorldStarted);
             FikaEventDispatcher.UnsubscribeEvent<FikaRaidStartedEvent>(RaidStarted);
             ShieldLink.NetworkHit -= RouteHit;
@@ -133,6 +135,8 @@ namespace Hawks.Shields.Fika
         {
             if (world == e.GameWorld) return;
             if (world) world.OnPersonAdd -= ActorAdded;
+            foreach (var unsubscribe in detach.Values) unsubscribe();
+            detach.Clear();
             world = e.GameWorld;
             world.OnPersonAdd += ActorAdded;
             foreach (var player in world.RegisteredPlayers) ActorAdded(player);
@@ -172,7 +176,7 @@ namespace Hawks.Shields.Fika
 
         void ActorAdded(IPlayer actor)
         {
-            if (!(actor is FikaPlayer player) || detach.ContainsKey(player)) return;
+            if (AsFika(actor) is not FikaPlayer player || detach.ContainsKey(player)) return;
             void Changed()
             {
                 if (network == null) return;
@@ -213,7 +217,7 @@ namespace Hawks.Shields.Fika
 
         void PoseChanged(Player player)
         {
-            if (network != null && player is FikaPlayer p && Owns(p)) Publish(p, false);
+            if (network != null && AsFika(player) is FikaPlayer p && Owns(p)) Publish(p, false);
         }
 
         void Publish(FikaPlayer p, bool refresh)
@@ -226,8 +230,11 @@ namespace Hawks.Shields.Fika
             {
                 state.Raised = p.HealthController?.IsAlive == true && ShieldLink.Raised(p, item);
                 ShieldLink.Read(item, out state.Body, out state.Window);
+                if (state.Raised) state.Lamp = ShieldLink.ReadLamp(p, item, out state.Phase);
+                state.Cracks = ShieldLink.ReadCracks(item);
             }
             if (!refresh && previous && last.Shield == state.Shield && last.Raised == state.Raised
+                && last.Lamp == state.Lamp && last.Phase == state.Phase && last.Cracks == state.Cracks
                 && last.Body == state.Body && last.Window == state.Window) return;
             network.SendData(ref state, DeliveryMethod.ReliableOrdered);
             if (item == null) sent.Remove(p.NetId);
@@ -237,13 +244,14 @@ namespace Hawks.Shields.Fika
         static bool Amount(float n) => n >= 0 && !float.IsInfinity(n);
         void ReceiveOwnerState(ShieldStatePacket state, NetPeer peer)
         {
-            if (!FromPeer(state.Actor, peer) || !Amount(state.Body) || !Amount(state.Window)) return;
+            if (!state.Valid || !FromPeer(state.Actor, peer) || !Amount(state.Body) || !Amount(state.Window)) return;
             ApplyRemote(state);
             network.SendData(ref state, DeliveryMethod.ReliableOrdered, peer);
         }
 
         void ApplyRemote(ShieldStatePacket state)
         {
+            if (!state.Valid || !Amount(state.Body) || !Amount(state.Window)) return;
             var p = Find(state.Actor);
             if (p && Owns(p)) return;
             if (string.IsNullOrEmpty(state.Shield)) received.Remove(state.Actor);
@@ -256,13 +264,13 @@ namespace Hawks.Shields.Fika
             var item = ShieldLink.Equipped(p);
             if (string.IsNullOrEmpty(state.Shield) || item == null || item.Id.ToString() != state.Shield) ShieldLink.Sync(p, null, false, 0, 0);
             else
-                ShieldLink.Sync(p, item, state.Raised, state.Body, state.Window);
+                ShieldLink.Sync(p, item, state.Raised, state.Body, state.Window, state.Lamp, state.Phase, state.Cracks);
         }
 
         bool RouteHit(Player wearer, Item shield, DamageInfo info, ShotId shot, bool glass, float wear, Vector2 uv)
         {
-            if (network == null || !(wearer is FikaPlayer target)) return false;
-            var shooter = info.Player?.iPlayer as FikaPlayer;
+            if (network == null || AsFika(wearer) is not FikaPlayer target) return false;
+            var shooter = AsFika(info.Player?.iPlayer);
             // Non-player projectiles have no originating peer. Let the wearer's copy arbitrate.
             if (!shooter) return !Owns(target);
             if (!Owns(shooter)) return true;
@@ -274,8 +282,16 @@ namespace Hawks.Shields.Fika
                 if (recentContacts.Count > 2048) contacts.Remove(recentContacts.Dequeue());
             }
             if (Owns(target)) return false;
-            var hit = new ShieldHitPacket { Shooter = shooter.NetId, Target = target.NetId,
-                Shield = shield.Id.ToString(), Glass = glass, Wear = wear, U = uv.x, V = uv.y };
+            var hit = new ShieldHitPacket
+            {
+                Shooter = shooter.NetId,
+                Target = target.NetId,
+                Shield = shield.Id.ToString(),
+                Glass = glass,
+                Wear = wear,
+                U = uv.x,
+                V = uv.y
+            };
             network.SendData(ref hit, DeliveryMethod.ReliableOrdered);
             return true;
         }

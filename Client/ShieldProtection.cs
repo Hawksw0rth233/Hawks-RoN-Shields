@@ -10,6 +10,29 @@ namespace Hawks.RonShields
     [Serializable]
     internal sealed class ShieldCondition
     {
+        private sealed class HookRemoveWeaponCondition(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Weapon __instance) => RemoveWeaponCondition(__instance);
+        }
+
+        private sealed class HookWriteItem(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Item __0, Il2CppSystem.Collections.Generic.Dictionary<string, Il2CppSystem.Object> __result) => WriteItem(__0, __result);
+        }
+
+        private sealed class HookApplyItem(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(Item __0, ref UnparsedData __1, out List<Vector2> __state) => ReadItem(__0, ref __1, out __state);
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Item __result, List<Vector2> __state) => ApplyItem(__result, __state);
+        }
+
         const string BodySlot = "mod_shield_body";
         const string WindowSlot = "mod_shield_window";
         const string CrackField = "HawksShieldCracks";
@@ -28,7 +51,7 @@ namespace Hawks.RonShields
 
         RepairableComponent Condition(string id)
         {
-            if (shield is not CompoundItem compound)
+            if (shield?.TryCast<CompoundItem>() is not CompoundItem compound)
                 return null;
             foreach (var slot in compound.Slots)
                 if (slot.ID == id)
@@ -62,65 +85,44 @@ namespace Hawks.RonShields
         internal static ShieldCondition Load(Item item) =>
             states.GetValue(item, x => new ShieldCondition(x));
 
-        internal static void Install(HarmonyLib.Harmony harmony)
+        internal static void Install()
         {
-            harmony.Patch(
-                HarmonyLib.AccessTools.Constructor(
-                    typeof(Weapon),
-                    new[] { typeof(string), typeof(WeaponTemplate) }
-                ),
-                postfix: new HarmonyLib.HarmonyMethod(
-                    typeof(ShieldCondition),
-                    nameof(RemoveWeaponCondition)
-                )
-            );
-            harmony.Patch(
-                HarmonyLib.AccessTools.Method(typeof(ItemDeserializer), "GetItemProperties"),
-                postfix: new HarmonyLib.HarmonyMethod(typeof(ShieldCondition), nameof(WriteItem))
-            );
-            harmony.Patch(
-                HarmonyLib.AccessTools.Method(typeof(ItemDeserializer), "CreateItem"),
-                prefix: new HarmonyLib.HarmonyMethod(typeof(ShieldCondition), nameof(ReadItem)),
-                postfix: new HarmonyLib.HarmonyMethod(typeof(ShieldCondition), nameof(ApplyItem))
-            );
+            new HookRemoveWeaponCondition(HarmonyLib.AccessTools.Constructor(typeof(Weapon), new[] { typeof(string), typeof(WeaponTemplate) })).Enable();
+            new HookWriteItem(HarmonyLib.AccessTools.Method(typeof(ItemDeserializer), "GetItemProperties")).Enable();
+            new HookApplyItem(HarmonyLib.AccessTools.Method(typeof(ItemDeserializer), "CreateItem")).Enable();
         }
 
         static void RemoveWeaponCondition(Weapon __instance)
         {
             if (!ShieldItemPreview.IsShield(__instance))
                 return;
-            __instance.Components.Remove(__instance.Repairable);
-            __instance.Components.Add(
-                new ArmorHolderComponent(__instance, ShieldArmorHolder.Instance)
-            );
+            // The native constructor needs an IL2CPP template. This holder is only
+            // for repair slots, and contributes no body or plate coverage.
+            var holder = new ArmoredEquipmentTemplate
+            {
+                armorClass = 0,
+                armorColliders = Array.Empty<EBodyPartColliderType>(),
+                armorPlateColliders = Array.Empty<EArmorPlateCollider>(),
+                speedPenaltyPercent = 0,
+                mousePenalty = 0,
+                weaponErgonomicPenalty = 0
+            };
+            var component = new ArmorHolderComponent(__instance, holder);
+            if (__instance.Repairable != null) __instance.Components.Remove(__instance.Repairable);
+            __instance.Components.Add(component);
         }
 
-        sealed class ShieldArmorHolder : IArmorComponentTemplate
-        {
-            internal static readonly ShieldArmorHolder Instance = new ShieldArmorHolder();
-            public EBodyPartColliderType[] ArmorColliders => Array.Empty<EBodyPartColliderType>();
-            public EArmorPlateCollider ArmorPlateColliders => default;
-            public int ArmorClass => 0;
-            public MaterialType Material => default;
-            public EDeafStrength Deaf => default;
-            public float BluntThroughput => 0;
-            public Vector3 RicochetVals => Vector3.zero;
-            public EArmorMaterial ArmorMaterial => default;
-            public EArmorType ArmorType => default;
-            public float SpeedPenaltyPercent => 0;
-            public float MousePenalty => 0;
-            public float WeaponErgonomicPenalty => 0;
-        }
-
-        static void WriteItem(Item __0, Dictionary<string, object> __result)
+        static void WriteItem(Item __0, Il2CppSystem.Collections.Generic.Dictionary<string, Il2CppSystem.Object> __result)
         {
             if (!ShieldItemPreview.IsShield(__0))
                 return;
             var hp = Load(__0);
             if (hp.Cracks.Count > 0)
-                __result[CrackField] = new Newtonsoft.Json.Linq.JArray(
-                    hp.Cracks.ConvertAll(v => new Newtonsoft.Json.Linq.JArray(v.x, v.y))
-                );
+            {
+                var cracks = new Newtonsoft.Json.Linq.JArray();
+                foreach (var v in hp.Cracks) cracks.Add(new Newtonsoft.Json.Linq.JArray(v.x, v.y));
+                __result[CrackField] = cracks;
+            }
         }
 
         static void ReadItem(Item __0, ref UnparsedData __1, out List<Vector2> __state)
@@ -128,27 +130,36 @@ namespace Hawks.RonShields
             __state = null;
             if (
                 !ShieldItemPreview.IsShield(__0)
-                || !(__1?.JToken is Newtonsoft.Json.Linq.JObject upd)
+                || __1?.JToken?.TryCast<Newtonsoft.Json.Linq.JObject>() is not Newtonsoft.Json.Linq.JObject upd
                 || upd[CrackField] == null
             )
                 return;
             __state = new List<Vector2>();
             foreach (var point in upd[CrackField])
-                __state.Add(new Vector2((float)point[0], (float)point[1]));
-            var native = (Newtonsoft.Json.Linq.JObject)upd.DeepClone();
+            {
+                var pair = point?.TryCast<Newtonsoft.Json.Linq.JArray>();
+                if (pair == null || pair.Count < 2) continue;
+                if (!Numeric(pair[0]) || !Numeric(pair[1])) continue;
+                float x = (float)pair[0], y = (float)pair[1];
+                if (float.IsFinite(x) && float.IsFinite(y)) __state.Add(new Vector2(x, y));
+            }
+            static bool Numeric(Newtonsoft.Json.Linq.JToken value) =>
+                value?.Type is Newtonsoft.Json.Linq.JTokenType.Float or Newtonsoft.Json.Linq.JTokenType.Integer;
+            var native = upd.DeepClone().Cast<Newtonsoft.Json.Linq.JObject>();
             native.Remove(CrackField);
             __1 = new UnparsedData { JToken = native };
         }
 
         static void ApplyItem(Item __result, List<Vector2> __state)
         {
-            if (__state != null)
+            if (__state != null && __result != null)
                 Load(__result).Cracks = __state;
         }
     }
 
     public sealed class ShieldSurface : BallisticCollider
     {
+        public ShieldSurface(System.IntPtr pointer) : base(pointer) { }
         internal ShieldProtection Protection;
         internal bool Window;
 
@@ -199,6 +210,8 @@ namespace Hawks.RonShields
 
     public sealed class ShieldProtection : MonoBehaviour
     {
+        public ShieldProtection(System.IntPtr pointer) : base(pointer) { }
+
         ShieldCondition state;
         Player holder;
         internal Player Wearer { get; private set; }
@@ -232,6 +245,7 @@ namespace Hawks.RonShields
             windowShots = new HashSet<ShotId>();
         readonly HashSet<ShotId> staminaShots = new HashSet<ShotId>();
         bool worn = true;
+        int settingsRevision = -1;
         float lastScale = -1,
             lastWindowScale = -1,
             lastBodyClass = -1,
@@ -265,7 +279,7 @@ namespace Hawks.RonShields
                 body.isKinematic = true;
                 body.useGravity = false;
             }
-            var pieces = System.Array.FindAll(
+            var pieces = System.Array.FindAll<MeshFilter>(
                 visual.GetComponentsInChildren<MeshFilter>(true),
                 part => part.sharedMesh && !ShieldImpactMarks.IsImpactMesh(part.sharedMesh)
             );
@@ -348,7 +362,29 @@ namespace Hawks.RonShields
                 && holder
                 && ShieldCarry.Current
                 && ShieldCarry.Current.HeldBy(holder)
-                && !ReferenceEquals(holder.HandsController, attacker);
+                && !Shields.SameNative(holder.HandsController, attacker);
+        }
+
+        internal bool InterceptMelee(Vector3 origin, Vector3 end, out ShieldSurface surface, out Vector3 point)
+        {
+            surface = null;
+            point = default;
+            Vector3 path = end - origin;
+            float nearest = path.magnitude;
+            if (!(nearest > .0001f) || colliders == null) return false;
+            var ray = new Ray(origin, path / nearest);
+            foreach (var part in colliders)
+            {
+                if (!part || !part.enabled || !part.gameObject.activeInHierarchy
+                    || !part.Raycast(ray, out var hit, nearest) || !(hit.distance < nearest))
+                    continue;
+                var candidate = part.GetComponent<ShieldSurface>();
+                if (!candidate || candidate.Protection != this) continue;
+                nearest = hit.distance;
+                surface = candidate;
+                point = hit.point;
+            }
+            return surface != null;
         }
 
         internal void DrainArms(float fraction)
@@ -462,31 +498,36 @@ namespace Hawks.RonShields
                     transform.InverseTransformDirection(normal).normalized
                 )
             );
+            ShieldImpactMarks.Changed(marks, shieldItem);
         }
 
         void LateUpdate()
         {
             if (state == null)
                 return;
-            float scale = ShieldSettings.Scale(shieldItem, false);
-            float windowScale = ShieldSettings.Scale(shieldItem, true);
-            float body = ShieldSettings.Armor(shieldItem, false);
-            float window = ShieldSettings.Armor(shieldItem, true);
-            if (lastBodyClass != body || lastWindowClass != window)
+            if (settingsRevision != ShieldSettings.Revision)
             {
-                foreach (var collider in colliders)
+                settingsRevision = ShieldSettings.Revision;
+                float scale = ShieldSettings.Scale(shieldItem, false);
+                float windowScale = ShieldSettings.Scale(shieldItem, true);
+                float body = ShieldSettings.Armor(shieldItem, false);
+                float window = ShieldSettings.Armor(shieldItem, true);
+                if (lastBodyClass != body || lastWindowClass != window)
                 {
-                    var surface = collider.GetComponent<ShieldSurface>();
-                    surface.PenetrationLevel = (surface.Window ? window : body) * 10f;
+                    foreach (var collider in colliders)
+                    {
+                        var surface = collider.GetComponent<ShieldSurface>();
+                        surface.PenetrationLevel = (surface.Window ? window : body) * 10f;
+                    }
+                    lastBodyClass = body;
+                    lastWindowClass = window;
                 }
-                lastBodyClass = body;
-                lastWindowClass = window;
-            }
-            if (lastScale != scale || lastWindowScale != windowScale)
-            {
-                lastScale = scale;
-                lastWindowScale = windowScale;
-                SetWorn(worn);
+                if (lastScale != scale || lastWindowScale != windowScale)
+                {
+                    lastScale = scale;
+                    lastWindowScale = windowScale;
+                    SetWorn(worn);
+                }
             }
             if (lastBodyIntact != (state.Body > 0) || lastWindowIntact != (state.Window > 0))
                 SetWorn(worn);

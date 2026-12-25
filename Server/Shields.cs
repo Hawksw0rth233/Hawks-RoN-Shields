@@ -29,7 +29,7 @@ public sealed class Shields(
     internal static (string Template, int Max) BodyFor(string shield) =>
         shield switch
         {
-            HrtShield or "692340510000000000000005" => (HrtBodyPart, HrtBodyDurability),
+            HrtShield or "692340510000000000000006" or "692340510000000000000005" => (HrtBodyPart, HrtBodyDurability),
             "692340510000000000000003" or "692340510000000000000004" => (LmBodyPart, 350),
             _ => (BodyPart, 500),
         };
@@ -82,6 +82,7 @@ public sealed class Shields(
             "Vant VM 防弾盾",
             65000
         );
+        Register("692340510000000000000006", "G52 tactical flash shield", "G52 战术闪光盾", "G52 タクティカルフラッシュシールド", 65000);
         return Task.CompletedTask;
     }
 
@@ -125,6 +126,9 @@ public sealed class Shields(
                         ? "A tall Vant VM shield with a rectangular viewport and an extended lower panel."
                     : language == "ch" ? "一面带矩形观察窗和下部延伸护板的 Vant VM 防弹盾。"
                     : "長方形の防弾窓と下部パネルを備えた縦長の Vant VM 防弾盾。",
+                    '6' => language == "ch" ? "带定向闪光灯的战术盾牌。再次按当前主武器槽键触发闪光。瞄准时将手枪架在盾缘。"
+                        : language == "jp" ? "指向性フラッシュ付きの盾。装備中の武器キーをもう一度押して発光。照準時は盾の縁に拳銃を載せる。"
+                        : "A tactical shield with a directional flash unit. Press the equipped primary slot again to flash. Aim to brace your pistol on the rim.",
                     _ => description,
                 },
             };
@@ -145,6 +149,8 @@ public sealed class Shields(
             throw new InvalidOperationException(string.Join(", ", result.Errors));
         var props = templates.Items[id].Properties!;
         string bodyPart = BodyFor(id).Template;
+        // The stock carrier has no sockets for the two integrated armor items.
+        props.Prefab = props.Prefab! with { Path = "hawks/shields/weapon_izhmash_mp18_multi_container.bundle" };
         props.Slots = !viewport
             ? [ArmorSlot(id, "mod_shield_body", bodyPart, "1")]
             :
@@ -181,8 +187,8 @@ public sealed class Shields(
                 s.Name == "FirstPrimaryWeapon" || s.Name == "SecondPrimaryWeapon"
             )
         )
-        foreach (var filter in slot.Properties!.Filters!)
-            filter.Filter!.Add(id);
+            foreach (var filter in slot.Properties!.Filters!)
+                filter.Filter!.Add(id);
     }
 
     void RegisterArmorPart(

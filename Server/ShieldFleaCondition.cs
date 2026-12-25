@@ -40,7 +40,7 @@ internal static class ShieldFleaCondition
                 or "692340510000000000000002"
                 or "692340510000000000000003"
                 or "692340510000000000000004"
-                or "692340510000000000000005";
+                or "692340510000000000000005" or "692340510000000000000006";
 
     // BetterFlea's random weapon builds can replace the fixed factory preset.
     private static bool KeepFactoryShield(List<Item> __0) =>

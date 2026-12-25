@@ -7,6 +7,32 @@ namespace Hawks.RonShields
 {
     public sealed class ShieldOwnerContacts : MonoBehaviour
     {
+        private sealed class HookMovement(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(SimpleCharacterController __instance, Collider __0, ref bool __result) => Movement(__instance, __0, ref __result);
+        }
+
+        private sealed class HookMuzzle(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Player.FirearmController __instance, RaycastHit __0, ref bool __result) => Muzzle(__instance._player, __0, ref __result);
+        }
+
+        private sealed class HookAfterSlotParented(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(PlayerBody __0, GameObject __1) => AfterSlotParented(__0, __1);
+        }
+
+        public ShieldOwnerContacts(System.IntPtr pointer) : base(pointer) { }
+
+        static readonly HashSet<ShieldOwnerContacts> bound = new();
+        bool dirty = true;
+        Collider capsule;
         Player owner;
         Collider[] shield;
         readonly List<Collider> shieldParts = new List<Collider>();
@@ -26,29 +52,20 @@ namespace Hawks.RonShields
             new Dictionary<Collider, Dictionary<Collider, Prior>>();
         readonly List<Collider> expired = new List<Collider>();
 
-        internal static void Install(Harmony harmony)
+        internal static void Install()
         {
-            ShieldMovementQueries.Install(harmony);
-            harmony.Patch(
-                AccessTools.Method(typeof(SimpleCharacterController), "IsColliderIgnored"),
-                postfix: new HarmonyMethod(typeof(ShieldOwnerContacts), nameof(Movement))
-            );
-            harmony.Patch(
-                AccessTools.Method(typeof(Player.FirearmController), "IsOverlapHitIgnored"),
-                postfix: new HarmonyMethod(typeof(ShieldOwnerContacts), nameof(Muzzle))
-            );
-            harmony.Patch(
-                AccessTools.DeclaredMethod(
-                    typeof(PlayerBody.SlotView),
-                    "CreateAndParent",
-                    new[] { typeof(PlayerBody), typeof(GameObject) }
-                ),
-                postfix: new HarmonyMethod(typeof(ShieldOwnerContacts), nameof(AfterSlotParented))
-            );
+            new HookMovement(AccessTools.Method(typeof(SimpleCharacterController), "IsColliderIgnored")).Enable();
+            new HookMuzzle(AccessTools.Method(typeof(Player.FirearmController), "IsOverlapHitIgnored")).Enable();
+            new HookAfterSlotParented(AccessTools.DeclaredMethod(typeof(PlayerBody.SlotView), "CreateAndParent", new[] { typeof(PlayerBody), typeof(GameObject) })).Enable();
         }
 
         static void AfterSlotParented(PlayerBody __0, GameObject __1)
         {
+            // A different slot, such as a backpack, can add wearer colliders.
+            if (__0)
+                foreach (var link in bound)
+                    if (link && link.owner && link.owner.PlayerBody == __0)
+                        link.dirty = true;
             if (!__1)
                 return;
             var display = __1.GetComponentInChildren<ShieldDisplay>(true);
@@ -59,6 +76,7 @@ namespace Hawks.RonShields
 
         internal void RefreshAfterReparent()
         {
+            dirty = true;
             if (isActiveAndEnabled)
                 Refresh();
         }
@@ -85,30 +103,42 @@ namespace Hawks.RonShields
             Player wearer,
             SimpleCharacterController controller
         ) =>
-            ReferenceEquals(wearer.CharacterController, controller)
+            Shields.SameNative(wearer.CharacterController, controller)
             || controller.transform.IsChildOf(wearer.gameObject.transform);
 
         static void Muzzle(Player ____player, RaycastHit __0, ref bool __result)
         {
-            if (!__result && ____player && WearerOf(__0.collider) == ____player)
+            if (!__result && ____player && Shields.SameNative(WearerOf(__0.collider), ____player))
                 __result = true;
         }
 
         internal void Bind(Player wearer, Collider[] surfaces)
         {
             ResetPairs();
+            ClearRegistration();
             owner = wearer;
             shield = surfaces;
+            dirty = true;
             if (isActiveAndEnabled)
                 Refresh();
         }
 
         void FixedUpdate() => Refresh();
 
-        void OnEnable() => Refresh();
+        void OnEnable()
+        {
+            bound.Add(this);
+            dirty = true;
+            Refresh();
+        }
 
         void OnDisable()
         {
+            bound.Remove(this);
+            found.Clear();
+            shieldParts.Clear();
+            active.Clear();
+            capsule = null;
             ResetPairs();
             ClearRegistration();
         }
@@ -126,7 +156,10 @@ namespace Hawks.RonShields
         {
             var display = GetComponentInParent<ShieldDisplay>();
             if (display && display.Visual == gameObject)
-                display.GetComponentsInChildren(true, shieldParts);
+            {
+                shieldParts.Clear();
+                shieldParts.AddRange(display.GetComponentsInChildren<Collider>(true));
+            }
             else
             {
                 shieldParts.Clear();
@@ -151,15 +184,27 @@ namespace Hawks.RonShields
         {
             if (!owner || shield == null)
                 return;
-            CollectParts();
-            owner.GetComponentsInChildren(false, found);
-            var capsule = owner.CharacterController?.GetCollider();
-            if (capsule && !found.Contains(capsule))
-                found.Add(capsule);
+            var current = owner.CharacterController?.GetCollider();
+            if (dirty || capsule != current)
+            {
+                CollectParts();
+                found.Clear();
+                // Include inactive parts so enabling a cached collider needs no rescan.
+                found.AddRange(owner.GetComponentsInChildren<Collider>(true));
+                capsule = current;
+                if (capsule && !found.Contains(capsule))
+                    found.Add(capsule);
+                dirty = false;
+            }
             active.Clear();
             foreach (var body in found)
             {
-                if (!body.enabled || body.isTrigger || registered.Contains(body))
+                if (!body || (body != capsule && !body.transform.IsChildOf(owner.transform)))
+                {
+                    dirty = true;
+                    continue;
+                }
+                if (!body.enabled || !body.gameObject.activeInHierarchy || body.isTrigger || registered.Contains(body))
                     continue;
                 active.Add(body);
                 if (!ignored.TryGetValue(body, out var changed))
@@ -192,7 +237,9 @@ namespace Hawks.RonShields
                         continue;
                     if (!changed.ContainsKey(part))
                         changed.Add(part, new Prior { unity = unity, eft = eft });
-                    PhysicsExtensions.IgnoreCollision(part, body, true);
+                    if (!eft) PhysicsExtensions.IgnoreCollision(part, body, true);
+                    if (!Physics.GetIgnoreCollision(part, body))
+                        Physics.IgnoreCollision(part, body, true);
                 }
             }
             expired.Clear();
@@ -224,7 +271,7 @@ namespace Hawks.RonShields
             if (!body || !part)
                 return;
             PhysicsExtensions.IgnoreCollision(part, body, prior.eft);
-            if (prior.unity != prior.eft)
+            if (Physics.GetIgnoreCollision(part, body) != prior.unity)
                 Physics.IgnoreCollision(part, body, prior.unity);
         }
     }

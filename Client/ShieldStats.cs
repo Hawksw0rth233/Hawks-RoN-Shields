@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Reflection.Emit;
 using EFT;
 using EFT.InventoryLogic;
 using HarmonyLib;
@@ -8,6 +6,13 @@ namespace Hawks.RonShields
 {
     internal sealed class ShieldStats
     {
+        private sealed class HookTurn(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Player __instance, ref float __result) => Turn(__instance, ref __result);
+        }
+
         static readonly ShieldStats Patrol = new ShieldStats(3, 3, -10, -15, -5);
         static readonly ShieldStats Hrt = new ShieldStats(4.5f, 3, -7, -15, -3);
         static readonly ShieldStats VantLm = new ShieldStats(5, 0, -5, 0, 0);
@@ -31,7 +36,7 @@ namespace Hawks.RonShields
         {
             if (item?.TemplateId == "692340510000000000000001")
                 return Patrol;
-            if (item?.TemplateId == "692340510000000000000002")
+            if (Shields.IsG52(item) || item?.TemplateId == "692340510000000000000002")
                 return Hrt;
             return item?.TemplateId == "692340510000000000000005" ? VantVm : VantLm;
         }
@@ -44,18 +49,12 @@ namespace Hawks.RonShields
             return carry && carry.HeldBy(player) ? For(carry.Selected) : null;
         }
 
-        internal static void Install(Harmony harmony)
+        internal static void Install()
         {
             ShieldSettings.Ergonomics.SettingChanged += RefreshHeld;
             ShieldSettings.Movement.SettingChanged += RefreshHeld;
-            harmony.Patch(
-                AccessTools.Method(typeof(Player), nameof(Player.RecalculateEquipmentParams)),
-                transpiler: new HarmonyMethod(typeof(ShieldStats), nameof(EquipmentPenalties))
-            );
-            harmony.Patch(
-                AccessTools.Method(typeof(Player), nameof(Player.GetRotationMultiplier)),
-                postfix: new HarmonyMethod(typeof(ShieldStats), nameof(Turn))
-            );
+            new HookPenalties(AccessTools.Method(typeof(Player), nameof(Player.RecalculateEquipmentParams))).Enable();
+            new HookTurn(AccessTools.Method(typeof(Player), nameof(Player.GetRotationMultiplier))).Enable();
         }
 
         static void RefreshHeld(object sender, System.EventArgs args)
@@ -65,15 +64,33 @@ namespace Hawks.RonShields
                 carry.Owner.RecalculateEquipmentParams();
         }
 
-        static void AddPenalties(Player player, ref float movement, ref float ergonomics)
+        // Let the game recalculate armor and backpack penalties first. Only touch
+        // the armor limit, leaving injury, aiming and other limits alone.
+        private sealed class HookPenalties(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
         {
-            var stats = Held(player);
-            if (stats == null)
-                return;
-            if (ShieldSettings.Movement.Value)
-                movement += stats.Movement;
-            if (ShieldSettings.Ergonomics.Value)
-                ergonomics += stats.Ergonomics;
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            private static void Postfix(Player __instance)
+            {
+                var stats = Held(__instance);
+                if (stats == null) return;
+                var movement = __instance.MovementContext;
+                if (ShieldSettings.Movement.Value && stats.Movement != 0 && movement != null
+                    && movement.MaxSpeed > 0 && movement._speedLimits != null)
+                {
+                    const Player.ESpeedLimit cause = Player.ESpeedLimit.Armor;
+                    bool existing = movement._speedLimits.TryGetValue(cause, out var current);
+                    float limit = UnityEngine.Mathf.Max(0f, (existing ? current : movement.MaxSpeed)
+                        + movement.MaxSpeed * stats.Movement * .01f);
+                    if (existing) __instance.UpdateSpeedLimit(limit, cause);
+                    else __instance.AddStateSpeedLimit(limit, cause);
+                }
+                if (ShieldSettings.Ergonomics.Value && stats.Ergonomics != 0)
+                {
+                    __instance._ergonomicsPenalty += stats.Ergonomics * .01f;
+                    __instance.ProceduralWeaponAnimation?.UpdateWeaponVariables();
+                }
+            }
         }
 
         static void Turn(Player __instance, ref float __result)
@@ -83,45 +100,5 @@ namespace Hawks.RonShields
                 __result *= (1f + stats.Turning * .01f) / .95f;
         }
 
-        static IEnumerable<CodeInstruction> EquipmentPenalties(
-            IEnumerable<CodeInstruction> instructions
-        )
-        {
-            var code = new List<CodeInstruction>(instructions);
-            var field = AccessTools.Field(typeof(Player), "_ergonomicsPenalty");
-            for (int i = 2; i < code.Count - 2; i++)
-            {
-                if (
-                    !code[i].LoadsField(field)
-                    || code[i + 1].opcode != OpCodes.Ldc_R4
-                    || !Equals(code[i + 1].operand, 100f)
-                    || code[i + 2].opcode != OpCodes.Div
-                    || code[i - 2].opcode != OpCodes.Ldarg_0
-                    || code[i - 1].opcode != OpCodes.Ldarg_0
-                )
-                    continue;
-                var entry = new CodeInstruction(OpCodes.Ldarg_0);
-                entry.labels.AddRange(code[i - 2].labels);
-                code[i - 2].labels.Clear();
-                code.InsertRange(
-                    i - 2,
-                    new[]
-                    {
-                        entry,
-                        new CodeInstruction(OpCodes.Ldloca_S, (byte)0),
-                        new CodeInstruction(OpCodes.Ldarg_0),
-                        new CodeInstruction(OpCodes.Ldflda, field),
-                        new CodeInstruction(
-                            OpCodes.Call,
-                            AccessTools.Method(typeof(ShieldStats), nameof(AddPenalties))
-                        ),
-                    }
-                );
-                return code;
-            }
-            throw new System.InvalidOperationException(
-                "Native armor penalty normalization not found."
-            );
-        }
     }
 }

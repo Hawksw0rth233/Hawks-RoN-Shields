@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection.Emit;
+
 using System.Runtime.CompilerServices;
 using EFT;
 using EFT.Ballistics;
@@ -11,6 +11,41 @@ namespace Hawks.RonShields
 {
     internal static class ShieldMelee
     {
+        private sealed class HookOnContact(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static bool Prefix(Player.BaseKnifeController __instance, BallisticCollider ballisticCollider, Player.KnifeRaycastHit hit)
+            {
+                var carry = ShieldCarry.Current;
+                if (!carry || !carry.HasShield || !ballisticCollider) return true;
+                var body = ballisticCollider.TryCast<BodyPartCollider>();
+                if (!body || !carry.Owner || !hit.collider) return true;
+                if (!Shields.SameNative(body.Player, carry.Owner)
+                    && !carry.Owner.HasBodyPartCollider(hit.collider)) return true;
+                var guard = carry.HeldProtection;
+                if (!guard || !guard.CanReceiveMelee(__instance)) return true;
+                var knife = __instance._knifeCollider;
+                var source = knife ? knife.Owner : null;
+                if (!source || Shields.SameNative(source, carry.Owner)) return true;
+                var origin = source.IsAI ? source.WeaponRoot?.position : __instance._knifeTransform?.position;
+                if (!origin.HasValue || !guard.InterceptMelee(origin.Value, hit.point, out var surface, out var point))
+                    return true;
+                Contact(__instance, surface, point);
+                return false;
+            }
+
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(Player.BaseKnifeController __instance, BallisticCollider ballisticCollider, Player.KnifeRaycastHit hit) => OnContact(__instance, ballisticCollider, hit);
+        }
+
+        private sealed class HookEndSwing(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPostfix]
+            static void Postfix(KnifeCollider __instance) => EndSwing(__instance);
+        }
+
         private static readonly ConditionalWeakTable<
             Player.BaseKnifeController,
             HashSet<ShieldProtection>
@@ -23,75 +58,10 @@ namespace Hawks.RonShields
         > soundSwings =
             new ConditionalWeakTable<Player.BaseKnifeController, HashSet<ShieldProtection>>();
 
-        internal static void Install(Harmony harmony)
+        internal static void Install()
         {
-            harmony.Patch(
-                AccessTools.Method(typeof(KnifeCollider), "GetMaxAvailableDistance"),
-                transpiler: Hook(nameof(ObserveRay))
-            );
-            harmony.Patch(
-                AccessTools.Method(typeof(Player.BaseKnifeController), "ProcessHit"),
-                postfix: Hook(nameof(OnContact))
-            );
-            harmony.Patch(
-                AccessTools.Method(typeof(KnifeCollider), "OnFireEnd"),
-                postfix: Hook(nameof(EndSwing))
-            );
-        }
-
-        static HarmonyMethod Hook(string name) => new HarmonyMethod(typeof(ShieldMelee), name);
-
-        static IEnumerable<CodeInstruction> ObserveRay(IEnumerable<CodeInstruction> instructions)
-        {
-            var original = AccessTools.Method(
-                typeof(Physics),
-                "Raycast",
-                new[]
-                {
-                    typeof(Ray),
-                    typeof(RaycastHit).MakeByRefType(),
-                    typeof(float),
-                    typeof(int),
-                    typeof(QueryTriggerInteraction),
-                }
-            );
-            int replaced = 0;
-            foreach (var op in instructions)
-            {
-                if (!op.Calls(original))
-                {
-                    yield return op;
-                    continue;
-                }
-                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(op);
-                yield return new CodeInstruction(
-                    OpCodes.Call,
-                    AccessTools.Method(typeof(ShieldMelee), nameof(Raycast))
-                );
-                replaced++;
-            }
-            if (replaced != 1)
-                throw new InvalidOperationException(
-                    "Unexpected native melee raycast count: " + replaced
-                );
-        }
-
-        static readonly AccessTools.FieldRef<KnifeCollider, Player.BaseKnifeController> Controller =
-            AccessTools.FieldRefAccess<KnifeCollider, Player.BaseKnifeController>("Knife");
-
-        static bool Raycast(
-            Ray ray,
-            out RaycastHit hit,
-            float range,
-            int mask,
-            QueryTriggerInteraction triggers,
-            KnifeCollider knife
-        )
-        {
-            bool found = Physics.Raycast(ray, out hit, range, mask, triggers);
-            if (found && hit.collider.TryGetComponent<ShieldSurface>(out var surface))
-                Contact(Controller(knife), surface, hit.point);
-            return found;
+            new HookOnContact(AccessTools.Method(typeof(Player.BaseKnifeController), "ProcessHit")).Enable();
+            new HookEndSwing(AccessTools.Method(typeof(KnifeCollider), "OnFireEnd")).Enable();
         }
 
         static void OnContact(
@@ -100,7 +70,7 @@ namespace Hawks.RonShields
             Player.KnifeRaycastHit hit
         )
         {
-            if (ballisticCollider is ShieldSurface surface)
+            if (ballisticCollider?.TryCast<ShieldSurface>() is ShieldSurface surface)
                 Contact(__instance, surface, hit.point);
         }
 
@@ -114,7 +84,7 @@ namespace Hawks.RonShields
             if (
                 attacker?.Item == null
                 || !protection
-                || ReferenceEquals(protection.Wearer?.HandsController, attacker)
+                || Shields.SameNative(protection.Wearer?.HandsController, attacker)
             )
                 return;
             if (soundSwings.GetOrCreateValue(attacker).Add(protection))
@@ -176,7 +146,7 @@ namespace Hawks.RonShields
 
         static void EndSwing(KnifeCollider __instance)
         {
-            var attacker = Controller(__instance);
+            var attacker = __instance.Knife;
             if (attacker == null)
                 return;
             swings.Remove(attacker);

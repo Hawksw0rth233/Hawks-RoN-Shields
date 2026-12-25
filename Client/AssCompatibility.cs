@@ -10,6 +10,13 @@ namespace Hawks.RonShields
 {
     internal static class AssCompatibility
     {
+        private sealed class HookFilterRepairSlots(System.Reflection.MethodBase target) : SPTushonka.Reflection.Patching.ModulePatch
+        {
+            protected override System.Reflection.MethodBase GetTargetMethod() => target;
+            [SPTushonka.Reflection.Patching.PatchPrefix]
+            static void Prefix(ref List<EquipmentSlot> __0, bool __1) => FilterRepairSlots(ref __0, __1);
+        }
+
         static readonly EquipmentSlot[] PrimarySlots =
         {
             EquipmentSlot.FirstPrimaryWeapon,
@@ -19,9 +26,9 @@ namespace Hawks.RonShields
         static ConfigEntry<bool> repairShields;
         static AccessTools.FieldRef<InventoryController> inventory;
 
-        internal static void Install(Harmony harmony, ConfigFile config)
+        internal static void Install(ConfigFile config)
         {
-            var plugin = Chainloader.PluginInfos.Values.FirstOrDefault(info =>
+            var plugin = BepInEx.Unity.IL2CPP.IL2CPPChainloader.Instance.Plugins.Values.FirstOrDefault(info =>
                 string.Equals(
                     info.Metadata.GUID,
                     "com.dvize.ass",
@@ -58,10 +65,7 @@ namespace Hawks.RonShields
                 false,
                 "Allow Arse Scratching Service's armor repair to restore the shield body and viewport."
             );
-            harmony.Patch(
-                repair,
-                prefix: new HarmonyMethod(typeof(AssCompatibility), nameof(FilterRepairSlots))
-            );
+            new HookFilterRepairSlots(repair).Enable();
         }
 
         static void FilterRepairSlots(ref List<EquipmentSlot> __0, bool __1)

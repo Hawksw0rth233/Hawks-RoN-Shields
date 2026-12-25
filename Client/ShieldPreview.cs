@@ -8,6 +8,8 @@ namespace Hawks.RonShields
 {
     public sealed class ShieldPreview : MonoBehaviour
     {
+        public ShieldPreview(System.IntPtr pointer) : base(pointer) { }
+
         PlayerBody body;
         Item held;
         GameObject visual,
@@ -41,7 +43,7 @@ namespace Hawks.RonShields
 
         internal void BindAi(Item shield, GameObject model, Transform sidearm, Transform rightGrip = null)
         {
-            if (held == shield && visual == model && gun == sidearm && gunGrip == rightGrip)
+            if (Shields.SameNative(held, shield) && visual == model && gun == sidearm && gunGrip == rightGrip)
                 return;
             Release();
             held = shield;
@@ -107,7 +109,7 @@ namespace Hawks.RonShields
             )
                 return false;
 
-            var fc = player.HandsController as Player.FirearmController;
+            var fc = player.HandsController?.TryCast<Player.FirearmController>();
             bool sprint = player.Physical.Sprinting;
             bool aim =
                 !lowering && !sprint && gun && fc != null && (fc.IsAiming || fc.IsTriggerPressed);
@@ -128,10 +130,7 @@ namespace Hawks.RonShields
             return true;
         }
 
-        Vector3 anchor;
-        Quaternion anchorRotation;
-        bool anchored,
-            lookNext = true,
+        bool lookNext = true,
             lookApplied;
         float started = -100;
         Transform neck;
@@ -200,8 +199,7 @@ namespace Hawks.RonShields
             __state = Shields.Model(__2) ? __2 : null;
             if (
                 __state != null
-                && __instance.PlayerBody?.Equipment?.GetSlot(EquipmentSlot.Holster)?.ContainedItem
-                    is Weapon sidearm
+                && __instance.PlayerBody?.Equipment?.GetSlot(EquipmentSlot.Holster)?.ContainedItem?.TryCast<Weapon>() is Weapon sidearm
             )
                 __2 = sidearm;
         }
@@ -228,6 +226,15 @@ namespace Hawks.RonShields
             else
             {
                 view.gun = ____weaponPrefab.transform;
+                // The model can be ready before the menu poser publishes its markers.
+                foreach (var t in view.gun.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name == "weapon_R_IK_marker")
+                    {
+                        view.gunGrip = t;
+                        break;
+                    }
+                }
 
                 view.created = Instantiate(Shields.Model(__state), poser.transform, false);
                 view.visual = view.created;
@@ -308,15 +315,24 @@ namespace Hawks.RonShields
                 || !BodyFrame(__instance.PBones, out var center, out var facing, out var scale)
             )
                 return;
-            var rig = __instance.transform;
-            if (!v.anchored)
+            // Never carry an initial draw-animation gap into the idle pose.
+            // Ignore stale markers from the previous weapon during a model swap.
+            if (v.gun)
             {
-                v.anchor = rig.InverseTransformPoint(center);
-                v.anchorRotation = Quaternion.Inverse(rig.rotation) * facing;
-                v.anchored = true;
+                var markers = __instance._markers;
+                var grip = markers != null && markers.Length > 1 ? markers[1] : null;
+                if (grip && grip != v.gunGrip && grip.IsChildOf(v.gun))
+                {
+                    v.gunGrip = grip;
+                    v.gripBound = false;
+                }
+                if (v.gunGrip && !v.gunGrip.IsChildOf(v.gun))
+                {
+                    v.gunGrip = null;
+                    v.gripBound = false;
+                }
             }
-            center = rig.TransformPoint(v.anchor);
-            facing = rig.rotation * v.anchorRotation;
+            // Use the live shoulder frame for the shield and both hand targets.
             float age = Time.time - v.started;
             float aim = 0;
             if (age < 3f)
@@ -345,6 +361,7 @@ namespace Hawks.RonShields
                 0f,
                 ShieldMotion.For(v.held)
             );
+            if (Shields.SupportsPistolSight(v.held)) v.extension = aim;
             v.RenderPose(
                 __instance.Limbs,
                 center,
@@ -352,7 +369,8 @@ namespace Hawks.RonShields
                 scale,
                 p,
                 false,
-                __instance.PBones.Weapon_Root_Anim
+                __instance.PBones.Weapon_Root_Anim,
+                preserveRightArm: v.gun && !v.gunGrip
             );
         }
 
@@ -370,22 +388,26 @@ namespace Hawks.RonShields
         {
             var v = this;
             var offset = facing * (p.GroupPlacement * scale);
-            var weaponBasis = sprintWeaponBasis.Resolve(
-                facing,
-                weaponSpace ? weaponSpace.rotation : facing,
-                lockSprintArms
-            );
-            var frame = new ShieldPoseFrame(
-                p,
-                center + offset,
-                facing,
-                Quaternion.identity,
-                scale,
-                weaponBasis,
-                v.gun,
-                held
-            );
-            v.visual.transform.SetPositionAndRotation(frame.ShieldPosition, frame.Rotation);
+            var frame = new ShieldPoseFrame(p, center + offset, facing, Quaternion.identity, scale);
+            var position = frame.ShieldPosition;
+            var rotation = frame.Rotation;
+            var leftTarget = frame.Left;
+            var basis = frame.LeftBasis;
+            bool flashShield = Shields.IsG52(held);
+            if (flashShield)
+            {
+                var hand = preserveRightArm && gunGrip ? gunGrip.position : frame.Right;
+                G52Pose.Place(ref position, ref rotation, facing, Mathf.SmoothStep(0f, 1f, extension), hand, scale);
+                leftTarget = position + rotation * (G52Pose.Wrist * scale);
+                basis = rotation * G52Pose.Grip;
+            }
+            else if (Shields.IsSmallVant(held) && gun && extension > 0f && !preserveRightArm)
+            {
+                ShieldSight.PlaceLm(ref position, ref rotation, ref leftTarget, ref basis,
+                    facing, Mathf.SmoothStep(0f, 1f, extension), frame.Right, scale,
+                    held.TemplateId == "692340510000000000000004");
+            }
+            v.visual.transform.SetPositionAndRotation(position, rotation);
             if (shieldOnly || limbs == null || limbs.Length < 2 || !limbs[0] || !limbs[1])
                 return;
             var l = limbs[0].solver;
@@ -393,7 +415,7 @@ namespace Hawks.RonShields
             if (!l.initiated || !r.initiated)
                 return;
             var palm = r.bone3.transform;
-            if (!v.gripBound)
+            if (!v.gripBound && !preserveRightArm)
             {
                 var reference = facing;
                 if (v.gun)
@@ -428,28 +450,23 @@ namespace Hawks.RonShields
                 v.gripBound = true;
             }
             var wristRot = facing * ShieldMotion.WristDelta(p) * v.gripRotation;
-            v.leftShoulder.Apply(l.bone1.transform, offset + frame.LeftShoulderShift);
+            v.leftShoulder.Apply(l.bone1.transform, offset);
             if (!preserveRightArm)
                 v.rightShoulder.Apply(r.bone1.transform, frame.Upper - r.bone1.transform.position);
-            var normal = ShieldMotion.LiftLeftElbow(
-                l.bone1.transform.position,
-                l.bone2.transform.position,
-                frame.Left,
-                facing,
-                Shields.IsVant(held)
-            );
+            var origin = l.bone1.transform.position;
+            var normal = Vector3.Cross(frame.LeftElbow - origin, leftTarget - origin);
             Vector3? leftNormal = normal.sqrMagnitude > 0 ? normal : (Vector3?)null;
-            SolveArm(limbs[0], frame.Left, null, leftNormal);
+            SolveArm(limbs[0], leftTarget, null, leftNormal);
             ShieldCarry.PoseFingers(
                 limbs[0],
-                p,
-                frame.LeftBasis,
-                frame.LeftWristTurn,
-                Shields.IsVant(held),
+                flashShield ? G52Pose.Hand : p,
+                basis,
+                Quaternion.identity,
+                false,
                 ref v.fingerRoot,
                 v.fingers
             );
-            gripPlacement.Apply(limbs[0], p, weaponSpace ? weaponSpace.rotation : facing, scale);
+            if (!flashShield) gripPlacement.Apply(limbs[0], p, weaponSpace ? weaponSpace.rotation : facing, scale);
             if (preserveRightArm)
                 return;
             SolveArm(
@@ -534,7 +551,7 @@ namespace Hawks.RonShields
                 return;
             display.Visual.SetActive(held?.Id != item.Id);
             if (display.Visual.activeSelf)
-                display.PlaceOnBack(bones, body.Equipment, held);
+                display.PlaceOnBack(bones, body);
         }
 
         internal void RestoreGun()
@@ -563,7 +580,7 @@ namespace Hawks.RonShields
             playback.Reset();
             sprintWeaponBasis.Reset();
             fingerRoot = null;
-            anchored = gripBound = false;
+            gripBound = false;
             started = -100;
             lookNext = true;
             if (created)
